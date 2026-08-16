@@ -36,3 +36,4 @@ function Convert-ToGrayIcon([string]$sourceName, [string]$targetName) {
 
 Convert-ToGrayIcon 'openrouter-source.png' 'openrouter-gray.png'
 Convert-ToGrayIcon 'nanogpt-source.ico' 'nanogpt-gray.png'
+Convert-ToGrayIcon 'orcarouter-source.ico' 'ico\orca.png'

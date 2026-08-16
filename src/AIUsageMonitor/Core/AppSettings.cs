@@ -24,6 +24,7 @@ internal sealed record AppSettings
     public string? NtfyTopic { get; init; }
     public string? OpenRouterApiKeyProtected { get; init; }
     public string? NanoGptApiKeyProtected { get; init; }
+    public string? OrcaRouterApiKeyProtected { get; init; }
     public bool[] ArmedLimits { get; init; } = new bool[3];
 
     internal AppSettings Normalize()
@@ -56,9 +57,11 @@ internal sealed record AppSettings
 
     internal string? OpenRouterApiKey => SecretProtector.Unprotect(OpenRouterApiKeyProtected);
     internal string? NanoGptApiKey => SecretProtector.Unprotect(NanoGptApiKeyProtected);
-    internal AppSettings WithRouterKeys(string? openRouter, string? nanoGpt) => this with
+    internal string? OrcaRouterApiKey => SecretProtector.Unprotect(OrcaRouterApiKeyProtected);
+    internal AppSettings WithRouterKeys(string? openRouter, string? nanoGpt, string? orcaRouter) => this with
     {
         OpenRouterApiKeyProtected = SecretProtector.Protect(openRouter),
-        NanoGptApiKeyProtected = SecretProtector.Protect(nanoGpt)
+        NanoGptApiKeyProtected = SecretProtector.Protect(nanoGpt),
+        OrcaRouterApiKeyProtected = SecretProtector.Protect(orcaRouter)
     };
 }

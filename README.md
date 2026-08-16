@@ -1,6 +1,6 @@
 # AI Usage Monitor
 
-A small portable Windows widget for monitoring **Claude Code** and **Codex** usage limits, plus prepaid balances on **OpenRouter** and **nano-gpt.com**. It lives in the system tray, can stay on top, and keeps its settings beside the EXE.
+A small portable Windows widget for monitoring **Claude Code** and **Codex** usage limits, plus prepaid balances on **OpenRouter**, **nano-gpt.com**, and **OrcaRouter**. It lives in the system tray, can stay on top, and keeps its settings beside the EXE.
 
 The current installer is always available in [GitHub Releases](https://github.com/jpribil/ai-usage/releases). The project targets Windows x64.
 
@@ -17,7 +17,7 @@ The current installer is always available in [GitHub Releases](https://github.co
 
 - Shows Claude Code's five-hour and seven-day usage limits, including reset times.
 - Shows Codex's seven-day limit and available reset credits, when provided by the account.
-- Shows the remaining USD balance for OpenRouter and nano-gpt.com.
+- Shows the remaining USD balance for OpenRouter, nano-gpt.com, and OrcaRouter.
 - Clicking a router balance opens its credits page; the cursor changes to a hand over the link.
 - Refreshes automatically every 1, 5, 15, or 60 minutes, or on demand from the menu.
 - Sends a one-time [ntfy.sh](https://ntfy.sh) notification when an armed limit resets. The checkbox is cleared only after successful delivery, and the channel dialog includes a test-send button.
@@ -34,15 +34,16 @@ The widget does not estimate usage or send it through a separate application ser
 | Codex | Short-window and weekly usage, reset time, available reset credits | The Codex login token from `%USERPROFILE%\\.codex\\auth.json` (or `CODEX_HOME\\auth.json`); queried through the ChatGPT/Codex account usage endpoint. |
 | OpenRouter | Remaining prepaid USD | `GET /api/v1/credits`; the app calculates `total_credits − total_usage`. An OpenRouter **management API key** is required. |
 | nano-gpt.com | Current USD balance | `POST /api/check-balance` with the `x-api-key` header. A nano-gpt.com API key is required. |
+| OrcaRouter | Remaining USD quota | `GET /v1/dashboard/billing/subscription` with an `Authorization: Bearer sk-orca-…` header; the documented response returns the remaining quota in `hard_limit_usd`. An OrcaRouter API key is required. |
 
-The OpenRouter balance opens [Credits settings](https://openrouter.ai/settings/credits); the nano-gpt.com balance opens the [balance page](https://nano-gpt.com/balance).
+The OpenRouter balance opens [Credits settings](https://openrouter.ai/settings/credits); nano-gpt.com opens the [balance page](https://nano-gpt.com/balance); OrcaRouter opens its [console](https://www.orcarouter.ai/console).
 
 ## Getting started
 
 1. Download `AIUsageMonitor.exe` from [Releases](https://github.com/jpribil/ai-usage/releases) into a folder of your choice.
 2. Install the **.NET 8 Windows Desktop Runtime (x64)**. The EXE is intentionally framework-dependent to keep it small.
 3. Start the application. Claude Code and Codex work when their respective CLIs are signed in.
-4. Right-click the widget and select **Router API keys…** to enter an OpenRouter and/or nano-gpt.com key.
+4. Right-click the widget and select **Router API keys…** to enter an OpenRouter, nano-gpt.com, and/or OrcaRouter key.
 
 Right-click opens the full menu: manual refresh, refresh interval, appearance, language, notifications, Windows startup, update checks, and exit. Double-clicking the tray icon hides or shows the widget.
 
@@ -59,7 +60,7 @@ Update checks use the public GitHub Releases API and do not require a GitHub tok
 
 ```powershell
 dotnet build .\src\AIUsageMonitor\AIUsageMonitor.csproj -c Release
-.\tools\release.ps1 -Version '2.19'
+.\tools\release.ps1 -Version '2.21'
 ```
 
 The release script publishes the EXE to `publish\\win-x64`, stops only the previously running copy from that folder, starts the app after building, and creates a commit and tag. GitHub Actions attaches the EXE to the release.
