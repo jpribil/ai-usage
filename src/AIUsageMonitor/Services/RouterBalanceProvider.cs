@@ -5,24 +5,17 @@ using AIUsageMonitor.Infrastructure;
 
 namespace AIUsageMonitor.Services;
 
-internal sealed record RouterBalances(
-    decimal? OpenRouterUsd,
-    decimal? NanoGptUsd,
-    decimal? OrcaRouterUsd,
-    string? OpenRouterError,
-    string? NanoGptError,
-    string? OrcaRouterError);
+internal sealed record RouterBalances(decimal? OpenRouterUsd, decimal? NanoGptUsd, string? OpenRouterError, string? NanoGptError);
 
 internal sealed class RouterBalanceProvider(HttpClient httpClient, DiagnosticLog diagnosticLog)
 {
-    internal async Task<RouterBalances> GetAsync(string? openRouterKey, string? nanoGptKey, string? orcaRouterKey, CancellationToken cancellationToken)
+    internal async Task<RouterBalances> GetAsync(string? openRouterKey, string? nanoGptKey, CancellationToken cancellationToken)
     {
         var openTask = GetOpenRouterAsync(openRouterKey, cancellationToken);
         var nanoTask = GetNanoGptAsync(nanoGptKey, cancellationToken);
-        var orcaTask = GetOrcaRouterAsync(orcaRouterKey, cancellationToken);
-        await Task.WhenAll(openTask, nanoTask, orcaTask);
-        var open = await openTask; var nano = await nanoTask; var orca = await orcaTask;
-        return new RouterBalances(open.Amount, nano.Amount, orca.Amount, open.Error, nano.Error, orca.Error);
+        await Task.WhenAll(openTask, nanoTask);
+        var open = await openTask; var nano = await nanoTask;
+        return new RouterBalances(open.Amount, nano.Amount, open.Error, nano.Error);
     }
 
     private async Task<(decimal? Amount, string? Error)> GetOpenRouterAsync(string? key, CancellationToken cancellationToken)
@@ -65,27 +58,4 @@ internal sealed class RouterBalanceProvider(HttpClient httpClient, DiagnosticLog
         }
     }
 
-    private async Task<(decimal? Amount, string? Error)> GetOrcaRouterAsync(string? key, CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(key)) return (null, null);
-        try
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.orcarouter.ai/v1/dashboard/billing/subscription");
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-            using var response = await httpClient.SendAsync(request, cancellationToken);
-            response.EnsureSuccessStatusCode();
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-            var value = document.RootElement.GetProperty("hard_limit_usd");
-            var amount = value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number)
-                ? number
-                : value.ValueKind == JsonValueKind.String && decimal.TryParse(value.GetString(), CultureInfo.InvariantCulture, out var text)
-                    ? text
-                    : throw new JsonException("OrcaRouter subscription response does not contain a decimal hard_limit_usd.");
-            return (amount, null);
-        }
-        catch (Exception exception) when (exception is HttpRequestException or JsonException or KeyNotFoundException)
-        {
-            diagnosticLog.Write($"OrcaRouter balance request failed: {exception.Message}"); return (null, "!");
-        }
-    }
 }

@@ -357,21 +357,16 @@ internal sealed class MainForm : Form
 
     private void ConfigureRouterKeys()
     {
-        var keys = RouterKeysDialog.Prompt(this, _settings.OpenRouterApiKey, _settings.NanoGptApiKey, _settings.OrcaRouterApiKey,
-            T("routerDialogTitle"), T("openRouterKey"), T("nanoGptKey"), T("orcaRouterKey"), T("save"), T("cancel"));
+        var keys = RouterKeysDialog.Prompt(this, _settings.OpenRouterApiKey, _settings.NanoGptApiKey,
+            T("routerDialogTitle"), T("openRouterKey"), T("nanoGptKey"), T("save"), T("cancel"));
         if (keys is null) return;
-        SaveSettings(_settings.WithRouterKeys(keys.Value.OpenRouter, keys.Value.NanoGpt, keys.Value.OrcaRouter));
+        SaveSettings(_settings.WithRouterKeys(keys.Value.OpenRouter, keys.Value.NanoGpt, _settings.OrcaRouterApiKey));
         _ = PollAsync(force: true);
     }
 
     private static void OpenRouterBalancePage(string router)
     {
-        var url = router switch
-        {
-            "OpenRouter" => "https://openrouter.ai/settings/credits",
-            "nano-gpt.com" => "https://nano-gpt.com/balance",
-            _ => "https://www.orcarouter.ai/console"
-        };
+        var url = router == "OpenRouter" ? "https://openrouter.ai/settings/credits" : "https://nano-gpt.com/balance";
         Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
     }
 
@@ -426,7 +421,7 @@ internal sealed class MainForm : Form
         {
             _diagnosticLog.Write("Starting usage poll.");
             var result = await _polling.PollAsync(_settings.ShowClaudeCode, _settings.ShowCodex, _pollCancellation.Token);
-            _routerUsage = await _routerBalances.GetAsync(_settings.OpenRouterApiKey, _settings.NanoGptApiKey, _settings.OrcaRouterApiKey, _pollCancellation.Token);
+            _routerUsage = await _routerBalances.GetAsync(_settings.OpenRouterApiKey, _settings.NanoGptApiKey, _pollCancellation.Token);
             if (result.Data.ClaudeCode is not null)
             {
                 await DetectResetsAsync(_claudeUsage, result.Data.ClaudeCode, UsageLimit.ClaudeSession);
@@ -675,7 +670,6 @@ internal sealed class MainForm : Form
         graphics.DrawString(T("routers"), titleFont, text, bounds.Left + Scale(12), bounds.Top + Scale(8));
         DrawRouterBalance(graphics, bounds, Scale(47), "OpenRouter", _routerUsage?.OpenRouterUsd, _routerUsage?.OpenRouterError, palette);
         DrawRouterBalance(graphics, bounds, Scale(84), "nano-gpt.com", _routerUsage?.NanoGptUsd, _routerUsage?.NanoGptError, palette);
-        DrawRouterBalance(graphics, bounds, Scale(121), "OrcaRouter", _routerUsage?.OrcaRouterUsd, _routerUsage?.OrcaRouterError, palette);
     }
 
     private void DrawRouterBalance(Graphics graphics, Rectangle bounds, int offset, string name, decimal? balance, string? error, Palette palette)
@@ -685,12 +679,7 @@ internal sealed class MainForm : Form
         using var primary = new SolidBrush(palette.PrimaryText);
         var row = new Rectangle(bounds.Left + Scale(12), bounds.Top + offset, bounds.Width - Scale(24), Scale(20));
         _routerBalanceBounds[name] = row;
-        var icon = name switch
-        {
-            "OpenRouter" => RouterIcons.OpenRouter,
-            "nano-gpt.com" => RouterIcons.NanoGpt,
-            _ => RouterIcons.OrcaRouter
-        };
+        var icon = name == "OpenRouter" ? RouterIcons.OpenRouter : RouterIcons.NanoGpt;
         var iconSize = Scale(16);
         var iconBounds = new Rectangle(row.Left, row.Top + (row.Height - iconSize) / 2, iconSize, iconSize);
         graphics.DrawImage(icon, iconBounds);
@@ -787,12 +776,7 @@ internal sealed class MainForm : Form
         (int)Math.Round(start.G + (end.G - start.G) * amount),
         (int)Math.Round(start.B + (end.B - start.B) * amount));
 
-    private int CardHeight(ServiceKind service, float scale) => Scale(service switch
-    {
-        ServiceKind.Codex => 86,
-        ServiceKind.Router => 163,
-        _ => 126
-    }, scale);
+    private int CardHeight(ServiceKind service, float scale) => Scale(service == ServiceKind.Codex ? 86 : 126, scale);
     private string T(string key) => Localizer.Text(_settings, key);
 
     private Rectangle CloseButtonBounds => new(ClientSize.Width - Scale(12) - Scale(22), Scale(6), Scale(22), Scale(22));
