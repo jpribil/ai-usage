@@ -70,7 +70,8 @@ internal sealed class ZaiUsageProvider(HttpClient httpClient, DiagnosticLog diag
         var weekly = UsageSection.Unavailable;
         foreach (var limit in limits.EnumerateArray())
         {
-            if (!limit.TryGetProperty("type", out var type) || type.GetString() != "TOKENS_LIMIT" ||
+            if (!limit.TryGetProperty("type", out var type) ||
+                type.GetString() is not ("TOKENS_LIMIT" or "CREDIT_LIMIT") ||
                 !limit.TryGetProperty("unit", out var unit) || !unit.TryGetInt32(out var unitValue))
             {
                 continue;
