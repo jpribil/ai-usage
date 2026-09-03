@@ -17,6 +17,7 @@ internal sealed class MainForm : Form
     private readonly NtfyNotifier _notifier;
     private readonly AutostartService _autostart;
     private readonly RouterBalanceProvider _routerBalances;
+    private readonly ZaiUsageProvider _zaiUsageProvider;
     private readonly GitHubUpdateService _updates;
     private readonly NotifyIcon _trayIcon;
     private readonly ContextMenuStrip _menu = new();
@@ -32,12 +33,14 @@ internal sealed class MainForm : Form
     private CancellationTokenSource _pollCancellation = new();
     private UsageData? _claudeUsage;
     private UsageData? _codexUsage;
+    private UsageData? _zaiUsage;
     private RouterBalances? _routerUsage;
     private PollError? _claudeError;
     private PollError? _codexError;
+    private PollError? _zaiError;
     private int _consecutiveTransientFailures;
 
-    internal MainForm(AppSettings settings, SettingsStore settingsStore, DiagnosticLog diagnosticLog, UsagePollingService polling, NtfyNotifier notifier, AutostartService autostart, RouterBalanceProvider routerBalances, GitHubUpdateService updates)
+    internal MainForm(AppSettings settings, SettingsStore settingsStore, DiagnosticLog diagnosticLog, UsagePollingService polling, NtfyNotifier notifier, AutostartService autostart, RouterBalanceProvider routerBalances, ZaiUsageProvider zaiUsageProvider, GitHubUpdateService updates)
     {
         _settings = settings;
         _settingsStore = settingsStore;
@@ -46,6 +49,7 @@ internal sealed class MainForm : Form
         _notifier = notifier;
         _autostart = autostart;
         _routerBalances = routerBalances;
+        _zaiUsageProvider = zaiUsageProvider;
         _updates = updates;
 
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -224,6 +228,7 @@ internal sealed class MainForm : Form
         _menu.Items.Add(CheckItem(T("autostart"), _autostart.IsEnabled, ToggleAutostart));
         _menu.Items.Add(Item(T("channel"), ConfigureNotificationChannel));
         _menu.Items.Add(Item(T("routerKeys"), ConfigureRouterKeys));
+        _menu.Items.Add(Item(T("zaiKey"), ConfigureZaiApiKey));
         _menu.Items.Add(Item($"v{AppMetadata.DisplayVersion} - {T("updates")}", () => _ = CheckForUpdatesAsync()));
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(Item(T("exit"), ExitApplication));
@@ -364,6 +369,14 @@ internal sealed class MainForm : Form
         _ = PollAsync(force: true);
     }
 
+    private void ConfigureZaiApiKey()
+    {
+        var apiKey = ZaiApiKeyDialog.Prompt(this, _settings.ZaiApiKey, T("zaiDialogTitle"), T("zaiKeyLabel"), T("save"), T("cancel"));
+        if (apiKey is null) return;
+        SaveSettings(_settings.WithZaiApiKey(apiKey));
+        _ = PollAsync(force: true);
+    }
+
     private static void OpenRouterBalancePage(string router)
     {
         var url = router == "OpenRouter" ? "https://openrouter.ai/settings/credits" : "https://nano-gpt.com/balance";
@@ -420,11 +433,16 @@ internal sealed class MainForm : Form
         try
         {
             _diagnosticLog.Write("Starting usage poll.");
-            var result = await _polling.PollAsync(_settings.ShowClaudeCode, _settings.ShowCodex, _pollCancellation.Token);
-            _routerUsage = await _routerBalances.GetAsync(_settings.OpenRouterApiKey, _settings.NanoGptApiKey, _pollCancellation.Token);
+            var usageTask = _polling.PollAsync(_settings.ShowClaudeCode, _settings.ShowCodex, _pollCancellation.Token);
+            var routerTask = _routerBalances.GetAsync(_settings.OpenRouterApiKey, _settings.NanoGptApiKey, _pollCancellation.Token);
+            var zaiTask = _zaiUsageProvider.GetAsync(_settings.ZaiApiKey, _pollCancellation.Token);
+            await Task.WhenAll(usageTask, routerTask, zaiTask);
+            var result = await usageTask;
+            _routerUsage = await routerTask;
+            var zaiResult = await zaiTask;
             if (result.Data.ClaudeCode is not null)
             {
-                await DetectResetsAsync(_claudeUsage, result.Data.ClaudeCode, UsageLimit.ClaudeSession);
+                await DetectResetsAsync(_claudeUsage, result.Data.ClaudeCode, UsageLimit.ClaudeSession, UsageLimit.ClaudeWeekly);
                 _claudeUsage = result.Data.ClaudeCode;
                 _claudeError = null;
             }
@@ -434,7 +452,7 @@ internal sealed class MainForm : Form
             }
             if (result.Data.Codex is not null)
             {
-                await DetectResetsAsync(_codexUsage, result.Data.Codex, UsageLimit.CodexWeekly);
+                await DetectResetsAsync(_codexUsage, result.Data.Codex, null, UsageLimit.CodexWeekly);
                 _codexUsage = result.Data.Codex;
                 _codexError = null;
             }
@@ -442,13 +460,24 @@ internal sealed class MainForm : Form
             {
                 _codexError = result.CodexError;
             }
+            if (zaiResult.Data is not null)
+            {
+                await DetectResetsAsync(_zaiUsage, zaiResult.Data, UsageLimit.ZaiSession, UsageLimit.ZaiWeekly);
+                _zaiUsage = zaiResult.Data;
+                _zaiError = null;
+            }
+            else
+            {
+                _zaiError = zaiResult.Error;
+            }
 
-            _consecutiveTransientFailures = result.HasSuccess ? 0 : _consecutiveTransientFailures + 1;
-            ScheduleNextPoll(result.HasSuccess);
+            var hasSuccess = result.HasSuccess || zaiResult.Data is not null;
+            _consecutiveTransientFailures = hasSuccess ? 0 : _consecutiveTransientFailures + 1;
+            ScheduleNextPoll(hasSuccess);
             ConfigureCountdownTimer();
             _resetPollTimer.Enabled = AnyKnownResetIsDue();
             Invalidate();
-            _diagnosticLog.Write(result.HasSuccess ? "Usage poll succeeded." : "Usage poll did not return any service data.");
+            _diagnosticLog.Write(hasSuccess ? "Usage poll succeeded." : "Usage poll did not return any service data.");
         }
         catch (OperationCanceledException) when (_exiting)
         {
@@ -480,7 +509,8 @@ internal sealed class MainForm : Form
         var resets = new[]
         {
             _claudeUsage?.Session.ResetsAt, _claudeUsage?.Weekly.ResetsAt,
-            _codexUsage?.Session.ResetsAt, _codexUsage?.Weekly.ResetsAt
+            _codexUsage?.Session.ResetsAt, _codexUsage?.Weekly.ResetsAt,
+            _zaiUsage?.Session.ResetsAt, _zaiUsage?.Weekly.ResetsAt
         }.Where(time => time is not null).Select(time => time!.Value).ToList();
         var seconds = resets.Count == 0
             ? 60
@@ -503,25 +533,22 @@ internal sealed class MainForm : Form
     private bool AnyKnownResetIsDue() => new[]
     {
         _claudeUsage?.Session.ResetsAt, _claudeUsage?.Weekly.ResetsAt,
-        _codexUsage?.Session.ResetsAt, _codexUsage?.Weekly.ResetsAt
+        _codexUsage?.Session.ResetsAt, _codexUsage?.Weekly.ResetsAt,
+        _zaiUsage?.Session.ResetsAt, _zaiUsage?.Weekly.ResetsAt
     }.Any(time => time is not null && time <= DateTimeOffset.UtcNow);
 
-    private async Task DetectResetsAsync(UsageData? previous, UsageData current, UsageLimit sessionLimit)
+    private async Task DetectResetsAsync(UsageData? previous, UsageData current, UsageLimit? sessionLimit, UsageLimit weeklyLimit)
     {
         if (previous is null || string.IsNullOrWhiteSpace(_settings.NtfyTopic))
         {
             return;
         }
 
-        if (sessionLimit == UsageLimit.ClaudeSession)
+        if (sessionLimit is { } session)
         {
-            await DetectResetAsync(previous.Session, current.Session, UsageLimit.ClaudeSession);
-            await DetectResetAsync(previous.Weekly, current.Weekly, UsageLimit.ClaudeWeekly);
+            await DetectResetAsync(previous.Session, current.Session, session);
         }
-        else
-        {
-            await DetectResetAsync(previous.Weekly, current.Weekly, UsageLimit.CodexWeekly);
-        }
+        await DetectResetAsync(previous.Weekly, current.Weekly, weeklyLimit);
     }
 
     private async Task DetectResetAsync(UsageSection previous, UsageSection current, UsageLimit limit)
@@ -555,7 +582,7 @@ internal sealed class MainForm : Form
 
     private List<ServiceKind> ActiveServices()
     {
-        var services = new List<ServiceKind>(2);
+        var services = new List<ServiceKind>(4);
         if (_settings.ShowClaudeCode)
         {
             services.Add(ServiceKind.Claude);
@@ -564,6 +591,7 @@ internal sealed class MainForm : Form
         {
             services.Add(ServiceKind.Codex);
         }
+        services.Add(ServiceKind.Zai);
         services.Add(ServiceKind.Router);
         return services;
     }
@@ -633,7 +661,13 @@ internal sealed class MainForm : Form
         }
         using var titleFont = CreateFont(15, FontStyle.Bold);
         using var titleBrush = new SolidBrush(palette.PrimaryText);
-        var serviceName = service == ServiceKind.Claude ? "Claude Code" : "ChatGPT";
+        var serviceName = service switch
+        {
+            ServiceKind.Claude => "Claude Code",
+            ServiceKind.Codex => "ChatGPT",
+            ServiceKind.Zai => T("zai"),
+            _ => throw new ArgumentOutOfRangeException(nameof(service))
+        };
         var credits = service == ServiceKind.Codex ? _codexUsage?.ResetCreditsAvailable : null;
         var titleBounds = new Rectangle(bounds.Left + Scale(12), bounds.Top + Scale(8), bounds.Width - Scale(24), Scale(22));
         if (credits is > 0)
@@ -649,17 +683,33 @@ internal sealed class MainForm : Form
             titleBounds.Width -= badgeWidth + Scale(6);
         }
         graphics.DrawString(serviceName, titleFont, titleBrush, titleBounds, EllipsisFormat);
-        var baseLimit = UsageLimit.ClaudeSession;
-        var usage = service == ServiceKind.Claude ? _claudeUsage : _codexUsage;
-        var error = service == ServiceKind.Claude ? _claudeError : _codexError;
+        var usage = service switch
+        {
+            ServiceKind.Claude => _claudeUsage,
+            ServiceKind.Codex => _codexUsage,
+            ServiceKind.Zai => _zaiUsage,
+            _ => null
+        };
+        var error = service switch
+        {
+            ServiceKind.Claude => _claudeError,
+            ServiceKind.Codex => _codexError,
+            ServiceKind.Zai => _zaiError,
+            _ => null
+        };
         if (service == ServiceKind.Claude)
         {
-            DrawUsageRow(graphics, bounds, Scale(43), "5h", baseLimit, usage?.Session, error, palette);
+            DrawUsageRow(graphics, bounds, Scale(43), "5h", UsageLimit.ClaudeSession, usage?.Session, error, palette);
             DrawUsageRow(graphics, bounds, Scale(82), "7d", UsageLimit.ClaudeWeekly, usage?.Weekly, error, palette);
+        }
+        else if (service == ServiceKind.Codex)
+        {
+            DrawUsageRow(graphics, bounds, Scale(43), "7d", UsageLimit.CodexWeekly, usage?.Weekly, error, palette);
         }
         else
         {
-            DrawUsageRow(graphics, bounds, Scale(43), "7d", UsageLimit.CodexWeekly, usage?.Weekly, error, palette);
+            DrawUsageRow(graphics, bounds, Scale(43), "5h", UsageLimit.ZaiSession, usage?.Session, error, palette);
+            DrawUsageRow(graphics, bounds, Scale(82), "7d", UsageLimit.ZaiWeekly, usage?.Weekly, error, palette);
         }
     }
 
@@ -740,7 +790,8 @@ internal sealed class MainForm : Form
     {
         if (usage is null)
         {
-            return error is PollError.AuthRequired or PollError.TokenExpired or PollError.NoCredentials ? "!" : "...";
+            return error is PollError.AuthRequired or PollError.TokenExpired or PollError.NoCredentials ? "!"
+                : error is PollError.NotConfigured ? "–" : "...";
         }
         if (!usage.Available)
         {
@@ -843,7 +894,7 @@ internal sealed class MainForm : Form
     private static readonly StringFormat RightFormat = new() { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisCharacter };
     private static readonly StringFormat EllipsisFormat = new() { LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
 
-    private enum ServiceKind { Claude, Codex, Router }
+    private enum ServiceKind { Claude, Codex, Zai, Router }
 
     private sealed record Palette(Color WindowBackground, Color TitleBackground, Color Border, Color CardBackground,
         Color CardBorder, Color PrimaryText, Color MutedText, Color Track, Color CloseBackground, Color CloseGlyph);

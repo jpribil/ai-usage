@@ -19,13 +19,16 @@ internal enum UsageLimit
 {
     ClaudeSession = 0,
     ClaudeWeekly = 1,
-    CodexWeekly = 2
+    CodexWeekly = 2,
+    ZaiSession = 3,
+    ZaiWeekly = 4
 }
 
 internal enum PollError
 {
     AuthRequired,
     NoCredentials,
+    NotConfigured,
     TokenExpired,
     RequestFailed
 }

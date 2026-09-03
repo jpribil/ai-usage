@@ -25,16 +25,18 @@ internal sealed record AppSettings
     public string? OpenRouterApiKeyProtected { get; init; }
     public string? NanoGptApiKeyProtected { get; init; }
     public string? OrcaRouterApiKeyProtected { get; init; }
-    public bool[] ArmedLimits { get; init; } = new bool[3];
+    public string? ZaiApiKeyProtected { get; init; }
+    public bool[] ArmedLimits { get; init; } = new bool[5];
 
     internal AppSettings Normalize()
     {
         // v2.0.0-alpha.4 had a now-obsolete Codex 5h slot at index 2.
         var armed = ArmedLimits.Length switch
         {
-            3 => ArmedLimits,
-            4 => [ArmedLimits[0], ArmedLimits[1], ArmedLimits[3]],
-            _ => new bool[3]
+            3 => [ArmedLimits[0], ArmedLimits[1], ArmedLimits[2], false, false],
+            4 => [ArmedLimits[0], ArmedLimits[1], ArmedLimits[3], false, false],
+            5 => ArmedLimits,
+            _ => new bool[5]
         };
         return this with
         {
@@ -58,10 +60,16 @@ internal sealed record AppSettings
     internal string? OpenRouterApiKey => SecretProtector.Unprotect(OpenRouterApiKeyProtected);
     internal string? NanoGptApiKey => SecretProtector.Unprotect(NanoGptApiKeyProtected);
     internal string? OrcaRouterApiKey => SecretProtector.Unprotect(OrcaRouterApiKeyProtected);
+    internal string? ZaiApiKey => SecretProtector.Unprotect(ZaiApiKeyProtected);
     internal AppSettings WithRouterKeys(string? openRouter, string? nanoGpt, string? orcaRouter) => this with
     {
         OpenRouterApiKeyProtected = SecretProtector.Protect(openRouter),
         NanoGptApiKeyProtected = SecretProtector.Protect(nanoGpt),
         OrcaRouterApiKeyProtected = SecretProtector.Protect(orcaRouter)
+    };
+
+    internal AppSettings WithZaiApiKey(string? zaiApiKey) => this with
+    {
+        ZaiApiKeyProtected = SecretProtector.Protect(zaiApiKey)
     };
 }
