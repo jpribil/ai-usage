@@ -16,7 +16,7 @@ The current installer is always available in [GitHub Releases](https://github.co
 ## Features
 
 - Shows Claude Code's five-hour and seven-day usage limits, including reset times.
-- Shows Codex's seven-day limit and available reset credits, when provided by the account.
+- Shows Codex's five-hour and seven-day limits, plus available reset credits when provided by the account.
 - Shows Z.ai GLM Coding Plan's five-hour and weekly quotas, including reset times. The weekly quota is shown when the plan provides it.
 - Shows the remaining USD balance for OpenRouter and nano-gpt.com.
 - Clicking a router balance opens its credits page; the cursor changes to a hand over the link.
@@ -32,7 +32,7 @@ The widget does not estimate usage or send it through a separate application ser
 | Service | What the widget displays | Source |
 | --- | --- | --- |
 | Claude Code | Five-hour and seven-day usage, reset time | The Claude Code login token from `%USERPROFILE%\\.claude\\.credentials.json`, or from a detected WSL distribution; queried through the Anthropic OAuth usage endpoint. The standard `%USERPROFILE%\\.local\\bin\\claude.exe` renews the login when needed. If the main response does not include limits, the app reads Anthropic API rate-limit response headers. |
-| Codex | Short-window and weekly usage, reset time, available reset credits | The Codex login token from `%USERPROFILE%\\.codex\\auth.json` (or `CODEX_HOME\\auth.json`); queried through the ChatGPT/Codex account usage endpoint. |
+| Codex | Five-hour and seven-day usage, reset time, available reset credits | The Codex login token from `%USERPROFILE%\\.codex\\auth.json` (or `CODEX_HOME\\auth.json`); queried through the ChatGPT/Codex account usage endpoint. |
 | Z.ai GLM Coding Plan | Five-hour and weekly quota usage, reset time | Z.ai's `GET /api/monitor/usage/quota/limit` monitor endpoint, using a Z.ai GLM Coding Plan API key. The endpoint and quota format are used by Z.ai's official [Usage Query plugin](https://github.com/zai-org/zai-coding-plugins). Z.ai reports the percentage consumed; the widget shows it consistently with the other usage cards. |
 | OpenRouter | Remaining prepaid USD | `GET /api/v1/credits`; the app calculates `total_credits − total_usage`. An OpenRouter **management API key** is required. |
 | nano-gpt.com | Current USD balance | `POST /api/check-balance` with the `x-api-key` header. A nano-gpt.com API key is required. |
@@ -61,7 +61,7 @@ Update checks use the public GitHub Releases API and do not require a GitHub tok
 
 ```powershell
 dotnet build .\src\AIUsageMonitor\AIUsageMonitor.csproj -c Release
-.\tools\release.ps1 -Version '2.24'
+.\tools\release.ps1 -Version '2.25'
 ```
 
 The release script publishes the EXE to `publish\\win-x64`, stops only the previously running copy from that folder, starts the app after building, and creates a commit and tag. GitHub Actions attaches the EXE to the release.

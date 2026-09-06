@@ -21,7 +21,8 @@ internal enum UsageLimit
     ClaudeWeekly = 1,
     CodexWeekly = 2,
     ZaiSession = 3,
-    ZaiWeekly = 4
+    ZaiWeekly = 4,
+    CodexSession = 5
 }
 
 internal enum PollError

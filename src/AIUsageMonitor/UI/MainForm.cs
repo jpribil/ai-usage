@@ -452,7 +452,7 @@ internal sealed class MainForm : Form
             }
             if (result.Data.Codex is not null)
             {
-                await DetectResetsAsync(_codexUsage, result.Data.Codex, null, UsageLimit.CodexWeekly);
+                await DetectResetsAsync(_codexUsage, result.Data.Codex, UsageLimit.CodexSession, UsageLimit.CodexWeekly);
                 _codexUsage = result.Data.Codex;
                 _codexError = null;
             }
@@ -704,7 +704,8 @@ internal sealed class MainForm : Form
         }
         else if (service == ServiceKind.Codex)
         {
-            DrawUsageRow(graphics, bounds, Scale(43), "7d", UsageLimit.CodexWeekly, usage?.Weekly, error, palette);
+            DrawUsageRow(graphics, bounds, Scale(43), "5h", UsageLimit.CodexSession, usage?.Session, error, palette);
+            DrawUsageRow(graphics, bounds, Scale(82), "7d", UsageLimit.CodexWeekly, usage?.Weekly, error, palette);
         }
         else
         {
@@ -827,7 +828,7 @@ internal sealed class MainForm : Form
         (int)Math.Round(start.G + (end.G - start.G) * amount),
         (int)Math.Round(start.B + (end.B - start.B) * amount));
 
-    private int CardHeight(ServiceKind service, float scale) => Scale(service == ServiceKind.Codex ? 86 : 126, scale);
+    private int CardHeight(ServiceKind service, float scale) => Scale(126, scale);
     private string T(string key) => Localizer.Text(_settings, key);
 
     private Rectangle CloseButtonBounds => new(ClientSize.Width - Scale(12) - Scale(22), Scale(6), Scale(22), Scale(22));
