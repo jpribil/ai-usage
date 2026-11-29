@@ -235,8 +235,7 @@ internal sealed class MainForm : Form
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(CheckItem(T("autostart"), _autostart.IsEnabled, ToggleAutostart));
         _menu.Items.Add(Item(T("channel"), ConfigureNotificationChannel));
-        _menu.Items.Add(Item(T("routerKeys"), ConfigureRouterKeys));
-        _menu.Items.Add(Item(T("zaiKey"), ConfigureZaiApiKey));
+        _menu.Items.Add(Item(T("apiKeysMenu"), ConfigureApiKeys));
         _menu.Items.Add(Item($"v{AppMetadata.DisplayVersion} - {T("updates")}", () => _ = CheckForUpdatesAsync()));
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(Item(T("exit"), ExitApplication));
@@ -382,25 +381,23 @@ internal sealed class MainForm : Form
             topic => _notifier.SendTestNotificationAsync(topic, _pollCancellation.Token),
             T("sendTest"), T("testSent"), T("testFailed"));
 
-    private void ConfigureRouterKeys()
+    private void ConfigureApiKeys()
     {
-        var keys = RouterKeysDialog.Prompt(this, _settings);
-        if (keys is null) return;
-        SaveSettings(_settings.WithRouterKeys(keys.Value.OpenRouter, keys.Value.NanoGpt, keys.Value.Venice));
-        _ = PollAsync(force: true);
-    }
+        var isLight = IsLightTheme;
+        var keys = ApiKeysDialog.Prompt(this, _settings, isLight ? Light : Dark, dark: !isLight);
+        if (keys is not { } values) return;
 
-    private void ConfigureZaiApiKey()
-    {
-        var apiKey = ZaiApiKeyDialog.Prompt(this, _settings.ZaiApiKey, T("zaiDialogTitle"), T("zaiKeyLabel"), T("save"), T("cancel"));
-        if (apiKey is null) return;
-        SaveSettings(_settings.WithZaiApiKey(apiKey));
-        _zaiUsage = null;
-        _zaiError = null;
-        if (_settings.ShowZai)
+        var updated = _settings.WithApiKeys(values.OpenRouter, values.NanoGpt, values.Venice, values.Zai);
+        if (updated == _settings) return;
+
+        if (updated.ZaiApiKeyProtected != _settings.ZaiApiKeyProtected)
         {
-            _ = PollAsync(force: true);
+            _zaiUsage = null;
+            _zaiError = null;
         }
+
+        SaveSettings(updated);
+        _ = PollAsync(force: true);
     }
 
     private async Task CheckForUpdatesAsync()
@@ -889,7 +886,7 @@ internal sealed class MainForm : Form
 
     private enum ServiceKind { Claude, Codex, Zai, Router }
 
-    private sealed record Palette(Color WindowBackground, Color TitleBackground, Color Border, Color CardBackground,
+    internal sealed record Palette(Color WindowBackground, Color TitleBackground, Color Border, Color CardBackground,
         Color CardBorder, Color PrimaryText, Color MutedText, Color Track, Color CloseBackground, Color CloseGlyph);
 
     private static readonly Palette Dark = new(

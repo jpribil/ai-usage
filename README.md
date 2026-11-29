@@ -45,8 +45,8 @@ The router rows link to [OpenRouter Credits](https://openrouter.ai/settings/cred
 1. Download `AIUsageMonitor.exe` from [Releases](https://github.com/jpribil/ai-usage/releases) into a folder of your choice.
 2. Install the **.NET 8 Windows Desktop Runtime (x64)**. The EXE is intentionally framework-dependent to keep it small.
 3. Start the application. Claude Code and Codex work when their respective CLIs are signed in.
-4. To monitor Z.ai, select **Z.ai API key…** from the right-click menu and enter your GLM Coding Plan API key. Turn on **Z.ai / GLM Coding** in the same menu.
-5. Select **Router API keys…** to enter keys for OpenRouter, nano-gpt.com, or Venice.ai. Generate your Venice key in the [Venice API dashboard](https://venice.ai/settings/api).
+4. Open **API keys…** from the widget or tray menu to enter keys for OpenRouter, nano-gpt.com, Venice.ai, and Z.ai. Generate your Venice key in the [Venice API dashboard](https://venice.ai/settings/api).
+5. To monitor Z.ai, enter your GLM Coding Plan key and turn on **Z.ai / GLM Coding** in the menu.
 
 Right-click opens the full menu: manual refresh, refresh interval, appearance, language, notifications, Windows startup, update checks, and exit. Double-clicking the tray icon hides or shows the widget.
 
@@ -63,7 +63,7 @@ Update checks use the public GitHub Releases API and do not require a GitHub tok
 
 ```powershell
 dotnet build .\src\AIUsageMonitor\AIUsageMonitor.csproj -c Release
-.\tools\release.ps1 -Version '2.26'
+.\tools\release.ps1 -Version '2.27'
 ```
 
 The release script publishes the EXE to `publish\\win-x64`, stops only the previously running copy from that folder, starts the app after building, and creates a commit and tag. GitHub Actions attaches the EXE to the release.

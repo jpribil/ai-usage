@@ -64,15 +64,14 @@ internal sealed record AppSettings
     internal string? NanoGptApiKey => SecretProtector.Unprotect(NanoGptApiKeyProtected);
     internal string? VeniceApiKey => SecretProtector.Unprotect(VeniceApiKeyProtected);
     internal string? ZaiApiKey => SecretProtector.Unprotect(ZaiApiKeyProtected);
-    internal AppSettings WithRouterKeys(string? openRouter, string? nanoGpt, string? venice) => this with
+    internal AppSettings WithApiKeys(string openRouter, string nanoGpt, string venice, string zai) => this with
     {
-        OpenRouterApiKeyProtected = SecretProtector.Protect(openRouter),
-        NanoGptApiKeyProtected = SecretProtector.Protect(nanoGpt),
-        VeniceApiKeyProtected = SecretProtector.Protect(venice)
+        OpenRouterApiKeyProtected = UpdateProtectedKey(OpenRouterApiKeyProtected, openRouter),
+        NanoGptApiKeyProtected = UpdateProtectedKey(NanoGptApiKeyProtected, nanoGpt),
+        VeniceApiKeyProtected = UpdateProtectedKey(VeniceApiKeyProtected, venice),
+        ZaiApiKeyProtected = UpdateProtectedKey(ZaiApiKeyProtected, zai)
     };
 
-    internal AppSettings WithZaiApiKey(string? zaiApiKey) => this with
-    {
-        ZaiApiKeyProtected = SecretProtector.Protect(zaiApiKey)
-    };
+    private static string? UpdateProtectedKey(string? stored, string text) =>
+        (SecretProtector.Unprotect(stored) ?? string.Empty) == text ? stored : SecretProtector.Protect(text);
 }
