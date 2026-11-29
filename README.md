@@ -58,7 +58,7 @@ Right-click opens the full menu: manual refresh, refresh interval, appearance, l
 - `settings.json` is created **next to the EXE**, never in AppData.
 - Z.ai and router API keys are encrypted with Windows DPAPI for the current user before being written to settings.
 - Claude Code and Codex login tokens are read from their existing local files only; this application does not modify them.
-- Antigravity CLI manages its Google credentials. The widget reads the local CLI's quota output.
+- Antigravity CLI manages its Google credentials. The widget reads the local CLI's quota output in the background, without attaching a console.
 - The diagnostic log is at `%TEMP%\\ai-usage-monitor.log`; startup failures are recorded separately in `%TEMP%\\ai-usage-monitor-startup-errors.log`.
 
 Update checks use the public GitHub Releases API and do not require a GitHub token.
@@ -67,7 +67,7 @@ Update checks use the public GitHub Releases API and do not require a GitHub tok
 
 ```powershell
 dotnet build .\src\AIUsageMonitor\AIUsageMonitor.csproj -c Release
-.\tools\release.ps1 -Version '2.28'
+.\tools\release.ps1 -Version '2.29'
 ```
 
 The release script publishes the EXE to `publish\\win-x64`, stops only the previously running copy from that folder, starts the app after building, and creates a commit and tag. GitHub Actions attaches the EXE to the release.

@@ -1,6 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
-using System.Text;
 using System.Text.Json;
 using AIUsageMonitor.Core;
 using AIUsageMonitor.Infrastructure;
@@ -19,59 +17,26 @@ internal sealed class AntigravityUsageProvider(DiagnosticLog diagnosticLog) : IU
             return ServicePollResult.Failure(PollError.ToolMissing);
         }
 
-        var start = new ProcessStartInfo(executable)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-            WorkingDirectory = Path.GetTempPath()
-        };
-        start.ArgumentList.Add("-p");
-        start.ArgumentList.Add("/usage");
-        start.ArgumentList.Add("--output-format");
-        start.ArgumentList.Add("json");
-
-        using var process = new Process { StartInfo = start };
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            process.Start();
-            process.StandardInput.Close();
-            var stdout = process.StandardOutput.ReadToEndAsync(deadline.Token);
-            var stderr = process.StandardError.ReadToEndAsync(deadline.Token);
-            await Task.WhenAll(stdout, stderr, process.WaitForExitAsync(deadline.Token))
-                .WaitAsync(deadline.Token).ConfigureAwait(false);
-
-            var json = await stdout.ConfigureAwait(false);
-            if (process.ExitCode == 0 && Parse(json) is { } usage)
+            var result = await DetachedProcess.RunAsync(executable, "-p /usage --output-format json",
+                Path.GetTempPath(), deadline.Token).ConfigureAwait(false);
+            if (result.ExitCode == 0 && Parse(result.StandardOutput) is { } usage)
             {
                 return ServicePollResult.Success(usage);
             }
 
-            if (RequiresSignIn(await stderr.ConfigureAwait(false)) || RequiresSignIn(json))
+            if (RequiresSignIn(result.StandardError) || RequiresSignIn(result.StandardOutput))
             {
                 return ServicePollResult.Failure(PollError.AuthRequired);
             }
 
-            diagnosticLog.Write($"Antigravity CLI returned no Gemini quota data (exit code {process.ExitCode}).");
+            diagnosticLog.Write($"Antigravity CLI returned no Gemini quota data (exit code {result.ExitCode}).");
         }
         catch (OperationCanceledException)
         {
-            try
-            {
-                if (!process.HasExited) process.Kill(entireProcessTree: true);
-            }
-            catch (Exception exception) when (exception is InvalidOperationException or Win32Exception)
-            {
-                // The CLI may have exited before the cancellation was handled.
-            }
-
             cancellationToken.ThrowIfCancellationRequested();
             diagnosticLog.Write("Antigravity quota request timed out.");
         }
