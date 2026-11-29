@@ -5,57 +5,80 @@ using AIUsageMonitor.Infrastructure;
 
 namespace AIUsageMonitor.Services;
 
-internal sealed record RouterBalances(decimal? OpenRouterUsd, decimal? NanoGptUsd, string? OpenRouterError, string? NanoGptError);
+internal sealed record RouterBalance(decimal? Usd, bool Failed = false);
+internal sealed record RouterBalances(RouterBalance OpenRouter, RouterBalance NanoGpt, RouterBalance Venice)
+{
+    internal bool HasSuccess => OpenRouter.Usd.HasValue || NanoGpt.Usd.HasValue || Venice.Usd.HasValue;
+}
 
 internal sealed class RouterBalanceProvider(HttpClient httpClient, DiagnosticLog diagnosticLog)
 {
-    internal async Task<RouterBalances> GetAsync(string? openRouterKey, string? nanoGptKey, CancellationToken cancellationToken)
+    internal async Task<RouterBalances> GetAsync(string? openRouterKey, string? nanoGptKey, string? veniceKey, CancellationToken cancellationToken)
     {
-        var openTask = GetOpenRouterAsync(openRouterKey, cancellationToken);
-        var nanoTask = GetNanoGptAsync(nanoGptKey, cancellationToken);
-        await Task.WhenAll(openTask, nanoTask);
-        var open = await openTask; var nano = await nanoTask;
-        return new RouterBalances(open.Amount, nano.Amount, open.Error, nano.Error);
+        var openTask = GetBalanceAsync("OpenRouter", openRouterKey, HttpMethod.Get, "https://openrouter.ai/api/v1/credits",
+            ParseOpenRouterUsd, cancellationToken);
+        var nanoTask = GetBalanceAsync("nano-gpt.com", nanoGptKey, HttpMethod.Post, "https://nano-gpt.com/api/check-balance",
+            ParseNanoGptUsd, cancellationToken, keyHeader: "x-api-key");
+        var veniceTask = GetBalanceAsync("Venice.ai", veniceKey, HttpMethod.Get, "https://api.venice.ai/api/v1/api_keys/rate_limits",
+            root => root.GetProperty("data").GetProperty("balances").GetProperty("USD").GetDecimal(), cancellationToken);
+        await Task.WhenAll(openTask, nanoTask, veniceTask);
+        return new RouterBalances(await openTask, await nanoTask, await veniceTask);
     }
 
-    private async Task<(decimal? Amount, string? Error)> GetOpenRouterAsync(string? key, CancellationToken cancellationToken)
+    private async Task<RouterBalance> GetBalanceAsync(string name, string? key, HttpMethod method, string url,
+        Func<JsonElement, decimal> parseUsd, CancellationToken cancellationToken, string? keyHeader = null)
     {
-        if (string.IsNullOrWhiteSpace(key)) return (null, null);
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return new RouterBalance(null);
+        }
+
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, "https://openrouter.ai/api/v1/credits");
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            using var request = new HttpRequestMessage(method, url);
+            if (keyHeader is null)
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            }
+            else
+            {
+                request.Headers.Add(keyHeader, key);
+            }
+
             using var response = await httpClient.SendAsync(request, cancellationToken);
-            response.EnsureSuccessStatusCode();
+            if (!response.IsSuccessStatusCode)
+            {
+                diagnosticLog.Write($"{name} balance request returned HTTP {(int)response.StatusCode}.");
+                return new RouterBalance(null, Failed: true);
+            }
+
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-            var data = document.RootElement.GetProperty("data");
-            var total = data.GetProperty("total_credits").GetDecimal();
-            var usage = data.GetProperty("total_usage").GetDecimal();
-            return (total - usage, null);
+            return new RouterBalance(parseUsd(document.RootElement));
         }
-        catch (Exception exception) when (exception is HttpRequestException or JsonException or KeyNotFoundException)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            diagnosticLog.Write($"OpenRouter balance request failed: {exception.Message}"); return (null, "!");
+            diagnosticLog.Write($"{name} balance request timed out.");
+            return new RouterBalance(null, Failed: true);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or KeyNotFoundException
+            or InvalidOperationException or FormatException or OverflowException)
+        {
+            diagnosticLog.Write($"{name} balance request failed ({exception.GetType().Name}).");
+            return new RouterBalance(null, Failed: true);
         }
     }
 
-    private async Task<(decimal? Amount, string? Error)> GetNanoGptAsync(string? key, CancellationToken cancellationToken)
+    private static decimal ParseOpenRouterUsd(JsonElement root)
     {
-        if (string.IsNullOrWhiteSpace(key)) return (null, null);
-        try
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Post, "https://nano-gpt.com/api/check-balance");
-            request.Headers.Add("x-api-key", key);
-            using var response = await httpClient.SendAsync(request, cancellationToken);
-            response.EnsureSuccessStatusCode();
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-            var value = document.RootElement.GetProperty("usd_balance").GetString();
-            return (decimal.TryParse(value, CultureInfo.InvariantCulture, out var amount) ? amount : null, null);
-        }
-        catch (Exception exception) when (exception is HttpRequestException or JsonException or KeyNotFoundException)
-        {
-            diagnosticLog.Write($"NanoGPT balance request failed: {exception.Message}"); return (null, "!");
-        }
+        var data = root.GetProperty("data");
+        return data.GetProperty("total_credits").GetDecimal() - data.GetProperty("total_usage").GetDecimal();
     }
 
+    private static decimal ParseNanoGptUsd(JsonElement root)
+    {
+        var value = root.GetProperty("usd_balance");
+        return value.ValueKind == JsonValueKind.Number
+            ? value.GetDecimal()
+            : decimal.Parse(value.GetString() ?? string.Empty, CultureInfo.InvariantCulture);
+    }
 }

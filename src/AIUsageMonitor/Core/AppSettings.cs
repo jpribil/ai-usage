@@ -19,11 +19,13 @@ internal sealed record AppSettings
     public bool WidgetVisible { get; init; } = true;
     public bool ShowClaudeCode { get; init; } = true;
     public bool ShowCodex { get; init; }
+    public bool ShowZai { get; init; }
     public bool AlwaysOnTop { get; init; }
     public string? Theme { get; init; }
     public string? NtfyTopic { get; init; }
     public string? OpenRouterApiKeyProtected { get; init; }
     public string? NanoGptApiKeyProtected { get; init; }
+    public string? VeniceApiKeyProtected { get; init; }
     public string? OrcaRouterApiKeyProtected { get; init; }
     public string? ZaiApiKeyProtected { get; init; }
     public bool[] ArmedLimits { get; init; } = new bool[6];
@@ -60,13 +62,13 @@ internal sealed record AppSettings
 
     internal string? OpenRouterApiKey => SecretProtector.Unprotect(OpenRouterApiKeyProtected);
     internal string? NanoGptApiKey => SecretProtector.Unprotect(NanoGptApiKeyProtected);
-    internal string? OrcaRouterApiKey => SecretProtector.Unprotect(OrcaRouterApiKeyProtected);
+    internal string? VeniceApiKey => SecretProtector.Unprotect(VeniceApiKeyProtected);
     internal string? ZaiApiKey => SecretProtector.Unprotect(ZaiApiKeyProtected);
-    internal AppSettings WithRouterKeys(string? openRouter, string? nanoGpt, string? orcaRouter) => this with
+    internal AppSettings WithRouterKeys(string? openRouter, string? nanoGpt, string? venice) => this with
     {
         OpenRouterApiKeyProtected = SecretProtector.Protect(openRouter),
         NanoGptApiKeyProtected = SecretProtector.Protect(nanoGpt),
-        OrcaRouterApiKeyProtected = SecretProtector.Protect(orcaRouter)
+        VeniceApiKeyProtected = SecretProtector.Protect(venice)
     };
 
     internal AppSettings WithZaiApiKey(string? zaiApiKey) => this with

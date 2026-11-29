@@ -20,7 +20,7 @@ internal static class Localizer
         ["system"] = "System Default", ["light"] = "Light", ["dark"] = "Dark", ["language"] = "Language",
         ["show"] = "Show Widget", ["topmost"] = "Always on Top", ["position"] = "Reset Position",
         ["autostart"] = "Start with Windows", ["channel"] = "Notification channel…", ["routerKeys"] = "Router API keys…", ["routerDialogTitle"] = "Router API keys", ["zaiKey"] = "Z.ai API key…", ["zaiDialogTitle"] = "Z.ai API key", ["zaiKeyLabel"] = "Z.ai GLM Coding Plan API key",
-        ["openRouterKey"] = "OpenRouter management API key", ["nanoGptKey"] = "nano-gpt.com API key", ["orcaRouterKey"] = "OrcaRouter API key", ["save"] = "Save", ["cancel"] = "Cancel",
+        ["openRouterKey"] = "OpenRouter management API key", ["nanoGptKey"] = "nano-gpt.com API key", ["veniceKey"] = "Venice.ai API key", ["save"] = "Save", ["cancel"] = "Cancel",
         ["updates"] = "Check for Updates", ["exit"] = "Exit", ["minute1"] = "1 Minute", ["minute5"] = "5 Minutes",
         ["minute15"] = "15 Minutes", ["hour1"] = "1 Hour", ["now"] = "now", ["resets"] = "Resets",
         ["routers"] = "Routers", ["zai"] = "Z.ai / GLM Coding", ["topicPrompt"] = "Enter your ntfy.sh channel (topic) name:", ["sendTest"] = "Send test", ["testSent"] = "Test sent.", ["testFailed"] = "Test failed:"
@@ -32,7 +32,7 @@ internal static class Localizer
         ["system"] = "Výchozí systémové", ["light"] = "Světlý", ["dark"] = "Tmavý", ["language"] = "Jazyk",
         ["show"] = "Zobrazit widget", ["topmost"] = "Vždy nahoře", ["position"] = "Obnovit pozici",
         ["autostart"] = "Spustit s Windows", ["channel"] = "Notifikační kanál…", ["routerKeys"] = "API klíče routerů…", ["routerDialogTitle"] = "API klíče routerů", ["zaiKey"] = "API klíč Z.ai…", ["zaiDialogTitle"] = "API klíč Z.ai", ["zaiKeyLabel"] = "API klíč pro Z.ai GLM Coding Plan",
-        ["openRouterKey"] = "Management API klíč OpenRouteru", ["nanoGptKey"] = "API klíč nano-gpt.com", ["orcaRouterKey"] = "API klíč OrcaRouteru", ["save"] = "Uložit", ["cancel"] = "Zrušit",
+        ["openRouterKey"] = "Management API klíč OpenRouteru", ["nanoGptKey"] = "API klíč nano-gpt.com", ["veniceKey"] = "API klíč Venice.ai", ["save"] = "Uložit", ["cancel"] = "Zrušit",
         ["updates"] = "Zkontrolovat aktualizace", ["exit"] = "Ukončit", ["minute1"] = "1 minuta", ["minute5"] = "5 minut",
         ["minute15"] = "15 minut", ["hour1"] = "1 hodina", ["now"] = "teď", ["resets"] = "Resety",
         ["routers"] = "Routery", ["zai"] = "Z.ai / GLM Coding", ["topicPrompt"] = "Zadejte název kanálu (topic) pro ntfy.sh:", ["sendTest"] = "Odeslat test", ["testSent"] = "Testovací zpráva odeslána.", ["testFailed"] = "Test se nepodařilo odeslat:"

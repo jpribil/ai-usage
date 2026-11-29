@@ -6,11 +6,11 @@ internal static class RouterIcons
 {
     internal static Image OpenRouter => OpenRouterImage.Value;
     internal static Image NanoGpt => NanoGptImage.Value;
-    internal static Image OrcaRouter => OrcaRouterImage.Value;
+    internal static Image Venice => VeniceImage.Value;
 
     private static readonly Lazy<Image> OpenRouterImage = new(() => Load("ico.or.png"));
     private static readonly Lazy<Image> NanoGptImage = new(() => Load("ico.ng.png"));
-    private static readonly Lazy<Image> OrcaRouterImage = new(() => Load("ico.orca.png"));
+    private static readonly Lazy<Image> VeniceImage = new(() => Load("ico.venice.png"));
 
     private static Image Load(string name)
     {

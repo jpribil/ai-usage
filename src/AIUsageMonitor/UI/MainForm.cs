@@ -11,6 +11,9 @@ namespace AIUsageMonitor.UI;
 internal sealed class MainForm : Form
 {
     private const float UiScale = 1.2f;
+    private const int RouterFirstRowOffset = 47;
+    private const int RouterRowSpacing = 37;
+    private const int RouterCount = 3;
     private readonly SettingsStore _settingsStore;
     private readonly DiagnosticLog _diagnosticLog;
     private readonly UsagePollingService _polling;
@@ -112,11 +115,15 @@ internal sealed class MainForm : Form
         e.Graphics.Clear(palette.WindowBackground);
         DrawTitleBar(e.Graphics, palette);
 
-        var cards = ActiveServices();
-        for (var index = 0; index < cards.Count; index++)
+        _checkboxBounds.Clear();
+        _routerBalanceBounds.Clear();
+        var padding = Scale(14);
+        var y = Scale(34) + padding;
+        foreach (var service in ActiveServices())
         {
-            var cardRect = CardBounds(index, cards.Count);
-            DrawCard(e.Graphics, cardRect, cards[index], palette);
+            var height = CardHeight(service);
+            DrawCard(e.Graphics, new Rectangle(padding, y, Scale(274), height), service, palette);
+            y += height + Scale(12);
         }
     }
 
@@ -165,11 +172,11 @@ internal sealed class MainForm : Form
             }
         }
 
-        foreach (var (router, bounds) in _routerBalanceBounds)
+        foreach (var (url, bounds) in _routerBalanceBounds)
         {
             if (bounds.Contains(e.Location))
             {
-                OpenRouterBalancePage(router);
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
                 return;
             }
         }
@@ -215,6 +222,7 @@ internal sealed class MainForm : Form
         _menu.Items.Clear();
         _menu.Items.Add(CheckItem("Claude Code", _settings.ShowClaudeCode, ToggleClaude));
         _menu.Items.Add(CheckItem("ChatGPT", _settings.ShowCodex, ToggleCodex));
+        _menu.Items.Add(CheckItem(T("zai"), _settings.ShowZai, ToggleZai));
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(Item(T("refresh"), () => _ = PollAsync(force: true)));
         _menu.Items.Add(CreateFrequencyMenu());
@@ -322,6 +330,20 @@ internal sealed class MainForm : Form
         SaveSettings(_settings with { AlwaysOnTop = TopMost });
     }
 
+    private void ToggleZai()
+    {
+        SaveSettings(_settings with { ShowZai = !_settings.ShowZai });
+        _zaiUsage = null;
+        _zaiError = null;
+        ResizeToContent();
+        ConfigureCountdownTimer();
+        _resetPollTimer.Enabled = AnyKnownResetIsDue();
+        if (_settings.ShowZai)
+        {
+            _ = PollAsync(force: true);
+        }
+    }
+
     private void ToggleAutostart() => _autostart.SetEnabled(!_autostart.IsEnabled);
 
     private void ToggleWidgetVisibility() => SetWidgetVisible(!_settings.WidgetVisible);
@@ -362,10 +384,9 @@ internal sealed class MainForm : Form
 
     private void ConfigureRouterKeys()
     {
-        var keys = RouterKeysDialog.Prompt(this, _settings.OpenRouterApiKey, _settings.NanoGptApiKey,
-            T("routerDialogTitle"), T("openRouterKey"), T("nanoGptKey"), T("save"), T("cancel"));
+        var keys = RouterKeysDialog.Prompt(this, _settings);
         if (keys is null) return;
-        SaveSettings(_settings.WithRouterKeys(keys.Value.OpenRouter, keys.Value.NanoGpt, _settings.OrcaRouterApiKey));
+        SaveSettings(_settings.WithRouterKeys(keys.Value.OpenRouter, keys.Value.NanoGpt, keys.Value.Venice));
         _ = PollAsync(force: true);
     }
 
@@ -374,13 +395,12 @@ internal sealed class MainForm : Form
         var apiKey = ZaiApiKeyDialog.Prompt(this, _settings.ZaiApiKey, T("zaiDialogTitle"), T("zaiKeyLabel"), T("save"), T("cancel"));
         if (apiKey is null) return;
         SaveSettings(_settings.WithZaiApiKey(apiKey));
-        _ = PollAsync(force: true);
-    }
-
-    private static void OpenRouterBalancePage(string router)
-    {
-        var url = router == "OpenRouter" ? "https://openrouter.ai/settings/credits" : "https://nano-gpt.com/balance";
-        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        _zaiUsage = null;
+        _zaiError = null;
+        if (_settings.ShowZai)
+        {
+            _ = PollAsync(force: true);
+        }
     }
 
     private async Task CheckForUpdatesAsync()
@@ -433,9 +453,12 @@ internal sealed class MainForm : Form
         try
         {
             _diagnosticLog.Write("Starting usage poll.");
-            var usageTask = _polling.PollAsync(_settings.ShowClaudeCode, _settings.ShowCodex, _pollCancellation.Token);
-            var routerTask = _routerBalances.GetAsync(_settings.OpenRouterApiKey, _settings.NanoGptApiKey, _pollCancellation.Token);
-            var zaiTask = _zaiUsageProvider.GetAsync(_settings.ZaiApiKey, _pollCancellation.Token);
+            var settings = _settings;
+            var usageTask = _polling.PollAsync(settings.ShowClaudeCode, settings.ShowCodex, _pollCancellation.Token);
+            var routerTask = _routerBalances.GetAsync(settings.OpenRouterApiKey, settings.NanoGptApiKey, settings.VeniceApiKey, _pollCancellation.Token);
+            var zaiTask = settings.ShowZai
+                ? _zaiUsageProvider.GetAsync(settings.ZaiApiKey, _pollCancellation.Token)
+                : Task.FromResult(new ServicePollResult(null, null));
             await Task.WhenAll(usageTask, routerTask, zaiTask);
             var result = await usageTask;
             _routerUsage = await routerTask;
@@ -460,18 +483,20 @@ internal sealed class MainForm : Form
             {
                 _codexError = result.CodexError;
             }
-            if (zaiResult.Data is not null)
+            var useZaiResult = settings.ShowZai && _settings.ShowZai &&
+                settings.ZaiApiKeyProtected == _settings.ZaiApiKeyProtected;
+            if (useZaiResult && zaiResult.Data is not null)
             {
                 await DetectResetsAsync(_zaiUsage, zaiResult.Data, UsageLimit.ZaiSession, UsageLimit.ZaiWeekly);
                 _zaiUsage = zaiResult.Data;
                 _zaiError = null;
             }
-            else
+            else if (useZaiResult)
             {
                 _zaiError = zaiResult.Error;
             }
 
-            var hasSuccess = result.HasSuccess || zaiResult.Data is not null;
+            var hasSuccess = result.HasSuccess || _routerUsage.HasSuccess || (useZaiResult && zaiResult.Data is not null);
             _consecutiveTransientFailures = hasSuccess ? 0 : _consecutiveTransientFailures + 1;
             ScheduleNextPoll(hasSuccess);
             ConfigureCountdownTimer();
@@ -506,19 +531,12 @@ internal sealed class MainForm : Form
 
     private void ConfigureCountdownTimer()
     {
-        var resets = new[]
+        var now = DateTimeOffset.UtcNow;
+        var seconds = VisibleResetTimes().Select(reset =>
         {
-            _claudeUsage?.Session.ResetsAt, _claudeUsage?.Weekly.ResetsAt,
-            _codexUsage?.Session.ResetsAt, _codexUsage?.Weekly.ResetsAt,
-            _zaiUsage?.Session.ResetsAt, _zaiUsage?.Weekly.ResetsAt
-        }.Where(time => time is not null).Select(time => time!.Value).ToList();
-        var seconds = resets.Count == 0
-            ? 60
-            : resets.Select(reset =>
-            {
-                var remaining = (long)Math.Floor((reset - DateTimeOffset.UtcNow).TotalSeconds);
-                return remaining <= 0 ? 1 : (int)((remaining - 1) % 60 + 1);
-            }).Min();
+            var remaining = (long)Math.Floor((reset - now).TotalSeconds);
+            return remaining <= 0 ? 1 : (int)((remaining - 1) % 60 + 1);
+        }).DefaultIfEmpty(60).Min();
         _countdownTimer.Interval = Math.Clamp(seconds * 1_000, 1_000, 60_000);
         _countdownTimer.Start();
     }
@@ -530,24 +548,34 @@ internal sealed class MainForm : Form
         _resetPollTimer.Enabled = AnyKnownResetIsDue();
     }
 
-    private bool AnyKnownResetIsDue() => new[]
+    private bool AnyKnownResetIsDue()
     {
-        _claudeUsage?.Session.ResetsAt, _claudeUsage?.Weekly.ResetsAt,
-        _codexUsage?.Session.ResetsAt, _codexUsage?.Weekly.ResetsAt,
-        _zaiUsage?.Session.ResetsAt, _zaiUsage?.Weekly.ResetsAt
-    }.Any(time => time is not null && time <= DateTimeOffset.UtcNow);
+        var now = DateTimeOffset.UtcNow;
+        return VisibleResetTimes().Any(reset => reset <= now);
+    }
 
-    private async Task DetectResetsAsync(UsageData? previous, UsageData current, UsageLimit? sessionLimit, UsageLimit weeklyLimit)
+    private IEnumerable<DateTimeOffset> VisibleResetTimes()
+    {
+        UsageData?[] usage = [
+            _settings.ShowClaudeCode ? _claudeUsage : null,
+            _settings.ShowCodex ? _codexUsage : null,
+            _settings.ShowZai ? _zaiUsage : null
+        ];
+        foreach (var data in usage)
+        {
+            if (data?.Session.ResetsAt is { } session) yield return session;
+            if (data?.Weekly.ResetsAt is { } weekly) yield return weekly;
+        }
+    }
+
+    private async Task DetectResetsAsync(UsageData? previous, UsageData current, UsageLimit sessionLimit, UsageLimit weeklyLimit)
     {
         if (previous is null || string.IsNullOrWhiteSpace(_settings.NtfyTopic))
         {
             return;
         }
 
-        if (sessionLimit is { } session)
-        {
-            await DetectResetAsync(previous.Session, current.Session, session);
-        }
+        await DetectResetAsync(previous.Session, current.Session, sessionLimit);
         await DetectResetAsync(previous.Weekly, current.Weekly, weeklyLimit);
     }
 
@@ -569,14 +597,12 @@ internal sealed class MainForm : Form
 
     private void ResizeToContent()
     {
-        var count = ActiveServices().Count;
-        var scale = DeviceDpi / 96f * UiScale;
-        var cardWidth = Scale(274, scale);
-        var padding = Scale(14, scale);
-        var titleHeight = Scale(34, scale);
-        var gap = Scale(12, scale);
-        var totalCardHeight = ActiveServices().Sum(service => CardHeight(service, scale));
-        ClientSize = new Size(2 * padding + cardWidth, titleHeight + 2 * padding + totalCardHeight + (count - 1) * gap);
+        var cards = ActiveServices();
+        var padding = Scale(14);
+        _checkboxBounds.Clear();
+        _routerBalanceBounds.Clear();
+        ClientSize = new Size(2 * padding + Scale(274),
+            Scale(34) + 2 * padding + cards.Sum(CardHeight) + (cards.Count - 1) * Scale(12));
         Location = ClampToVirtualScreen(Location);
     }
 
@@ -591,21 +617,12 @@ internal sealed class MainForm : Form
         {
             services.Add(ServiceKind.Codex);
         }
-        services.Add(ServiceKind.Zai);
+        if (_settings.ShowZai)
+        {
+            services.Add(ServiceKind.Zai);
+        }
         services.Add(ServiceKind.Router);
         return services;
-    }
-
-    private Rectangle CardBounds(int index, int count)
-    {
-        var scale = DeviceDpi / 96f * UiScale;
-        var cardWidth = Scale(274, scale);
-        var padding = Scale(14, scale);
-        var titleHeight = Scale(34, scale);
-        var gap = Scale(12, scale);
-        var services = ActiveServices();
-        var y = titleHeight + padding + services.Take(index).Sum(service => CardHeight(service, scale) + gap);
-        return new Rectangle(padding, y, cardWidth, CardHeight(services[index], scale));
     }
 
     private void DrawTitleBar(Graphics graphics, Palette palette)
@@ -661,11 +678,11 @@ internal sealed class MainForm : Form
         }
         using var titleFont = CreateFont(15, FontStyle.Bold);
         using var titleBrush = new SolidBrush(palette.PrimaryText);
-        var serviceName = service switch
+        var (serviceName, usage, error, sessionLimit, weeklyLimit) = service switch
         {
-            ServiceKind.Claude => "Claude Code",
-            ServiceKind.Codex => "ChatGPT",
-            ServiceKind.Zai => T("zai"),
+            ServiceKind.Claude => ("Claude Code", _claudeUsage, _claudeError, UsageLimit.ClaudeSession, UsageLimit.ClaudeWeekly),
+            ServiceKind.Codex => ("ChatGPT", _codexUsage, _codexError, UsageLimit.CodexSession, UsageLimit.CodexWeekly),
+            ServiceKind.Zai => (T("zai"), _zaiUsage, _zaiError, UsageLimit.ZaiSession, UsageLimit.ZaiWeekly),
             _ => throw new ArgumentOutOfRangeException(nameof(service))
         };
         var credits = service == ServiceKind.Codex ? _codexUsage?.ResetCreditsAvailable : null;
@@ -683,35 +700,8 @@ internal sealed class MainForm : Form
             titleBounds.Width -= badgeWidth + Scale(6);
         }
         graphics.DrawString(serviceName, titleFont, titleBrush, titleBounds, EllipsisFormat);
-        var usage = service switch
-        {
-            ServiceKind.Claude => _claudeUsage,
-            ServiceKind.Codex => _codexUsage,
-            ServiceKind.Zai => _zaiUsage,
-            _ => null
-        };
-        var error = service switch
-        {
-            ServiceKind.Claude => _claudeError,
-            ServiceKind.Codex => _codexError,
-            ServiceKind.Zai => _zaiError,
-            _ => null
-        };
-        if (service == ServiceKind.Claude)
-        {
-            DrawUsageRow(graphics, bounds, Scale(43), "5h", UsageLimit.ClaudeSession, usage?.Session, error, palette);
-            DrawUsageRow(graphics, bounds, Scale(82), "7d", UsageLimit.ClaudeWeekly, usage?.Weekly, error, palette);
-        }
-        else if (service == ServiceKind.Codex)
-        {
-            DrawUsageRow(graphics, bounds, Scale(43), "5h", UsageLimit.CodexSession, usage?.Session, error, palette);
-            DrawUsageRow(graphics, bounds, Scale(82), "7d", UsageLimit.CodexWeekly, usage?.Weekly, error, palette);
-        }
-        else
-        {
-            DrawUsageRow(graphics, bounds, Scale(43), "5h", UsageLimit.ZaiSession, usage?.Session, error, palette);
-            DrawUsageRow(graphics, bounds, Scale(82), "7d", UsageLimit.ZaiWeekly, usage?.Weekly, error, palette);
-        }
+        DrawUsageRow(graphics, bounds, Scale(43), "5h", sessionLimit, usage?.Session, error, palette);
+        DrawUsageRow(graphics, bounds, Scale(82), "7d", weeklyLimit, usage?.Weekly, error, palette);
     }
 
     private void DrawRouterCard(Graphics graphics, Rectangle bounds, Palette palette)
@@ -719,23 +709,25 @@ internal sealed class MainForm : Form
         using var titleFont = CreateFont(15, FontStyle.Bold);
         using var text = new SolidBrush(palette.PrimaryText);
         graphics.DrawString(T("routers"), titleFont, text, bounds.Left + Scale(12), bounds.Top + Scale(8));
-        DrawRouterBalance(graphics, bounds, Scale(47), "OpenRouter", _routerUsage?.OpenRouterUsd, _routerUsage?.OpenRouterError, palette);
-        DrawRouterBalance(graphics, bounds, Scale(84), "nano-gpt.com", _routerUsage?.NanoGptUsd, _routerUsage?.NanoGptError, palette);
+        DrawRouterBalance(graphics, bounds, 0, "OpenRouter", RouterIcons.OpenRouter, "https://openrouter.ai/settings/credits", _routerUsage?.OpenRouter, palette);
+        DrawRouterBalance(graphics, bounds, 1, "nano-gpt.com", RouterIcons.NanoGpt, "https://nano-gpt.com/balance", _routerUsage?.NanoGpt, palette);
+        DrawRouterBalance(graphics, bounds, 2, "Venice.ai", RouterIcons.Venice, "https://venice.ai/settings/api", _routerUsage?.Venice, palette);
     }
 
-    private void DrawRouterBalance(Graphics graphics, Rectangle bounds, int offset, string name, decimal? balance, string? error, Palette palette)
+    private void DrawRouterBalance(Graphics graphics, Rectangle bounds, int rowIndex, string name, Image icon, string url,
+        RouterBalance? balance, Palette palette)
     {
         using var font = CreateFont(12, FontStyle.Regular);
         using var muted = new SolidBrush(palette.MutedText);
         using var primary = new SolidBrush(palette.PrimaryText);
+        var offset = Scale(RouterFirstRowOffset + rowIndex * RouterRowSpacing);
         var row = new Rectangle(bounds.Left + Scale(12), bounds.Top + offset, bounds.Width - Scale(24), Scale(20));
-        _routerBalanceBounds[name] = row;
-        var icon = name == "OpenRouter" ? RouterIcons.OpenRouter : RouterIcons.NanoGpt;
+        _routerBalanceBounds[url] = row;
         var iconSize = Scale(16);
         var iconBounds = new Rectangle(row.Left, row.Top + (row.Height - iconSize) / 2, iconSize, iconSize);
         graphics.DrawImage(icon, iconBounds);
         graphics.DrawString(name, font, muted, new Rectangle(row.Left + Scale(22), row.Top, row.Width - Scale(22), row.Height), NameFormat);
-        var value = balance is decimal amount ? $"${amount:0.00}" : error ?? "—";
+        var value = balance?.Usd is decimal amount ? $"${amount:0.00}" : balance?.Failed == true ? "!" : "—";
         graphics.DrawString(value, font, primary, row, RightFormat);
     }
 
@@ -828,7 +820,7 @@ internal sealed class MainForm : Form
         (int)Math.Round(start.G + (end.G - start.G) * amount),
         (int)Math.Round(start.B + (end.B - start.B) * amount));
 
-    private int CardHeight(ServiceKind service, float scale) => Scale(126, scale);
+    private int CardHeight(ServiceKind service) => Scale(service == ServiceKind.Router ? 126 + (RouterCount - 2) * RouterRowSpacing : 126);
     private string T(string key) => Localizer.Text(_settings, key);
 
     private Rectangle CloseButtonBounds => new(ClientSize.Width - Scale(12) - Scale(22), Scale(6), Scale(22), Scale(22));
