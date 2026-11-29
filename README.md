@@ -67,7 +67,7 @@ Update checks use the public GitHub Releases API and do not require a GitHub tok
 
 ```powershell
 dotnet build .\src\AIUsageMonitor\AIUsageMonitor.csproj -c Release
-.\tools\release.ps1 -Version '2.29'
+.\tools\release.ps1 -Version '2.30'
 ```
 
 The release script publishes the EXE to `publish\\win-x64`, stops only the previously running copy from that folder, starts the app after building, and creates a commit and tag. GitHub Actions attaches the EXE to the release.

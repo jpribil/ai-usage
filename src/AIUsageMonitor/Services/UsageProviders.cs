@@ -25,20 +25,17 @@ internal sealed class ClaudeUsageProvider(HttpClient httpClient, CredentialStore
 
     public async Task<ServicePollResult> PollAsync(CancellationToken cancellationToken)
     {
-        var candidates = await credentials.FindClaudeCredentialsAsync(cancellationToken);
-        if (candidates.Count == 0)
+        var candidateCount = 0;
+        var allExpired = true;
+        await foreach (var candidate in credentials.FindClaudeCredentialsAsync(cancellationToken))
         {
-            return ServicePollResult.Failure(PollError.NoCredentials);
-        }
-
-        foreach (var candidate in candidates)
-        {
+            candidateCount++;
+            allExpired &= candidate.IsExpired;
             var current = candidate;
             if (current.IsExpired)
             {
                 await credentials.RefreshClaudeAsync(current.Source, cancellationToken);
-                current = (await credentials.FindClaudeCredentialsAsync(cancellationToken))
-                    .FirstOrDefault(item => item.Source == candidate.Source) ?? current;
+                current = await credentials.ReadClaudeCredentialAsync(candidate.Source, cancellationToken) ?? current;
                 if (current.IsExpired)
                 {
                     continue;
@@ -52,8 +49,7 @@ internal sealed class ClaudeUsageProvider(HttpClient httpClient, CredentialStore
             }
 
             await credentials.RefreshClaudeAsync(current.Source, cancellationToken);
-            var refreshed = (await credentials.FindClaudeCredentialsAsync(cancellationToken))
-                .FirstOrDefault(item => item.Source == current.Source);
+            var refreshed = await credentials.ReadClaudeCredentialAsync(current.Source, cancellationToken);
             if (refreshed is not null && !refreshed.IsExpired)
             {
                 result = await PollWithCredentialAsync(refreshed, cancellationToken);
@@ -64,7 +60,12 @@ internal sealed class ClaudeUsageProvider(HttpClient httpClient, CredentialStore
             }
         }
 
-        return ServicePollResult.Failure(candidates.All(item => item.IsExpired) ? PollError.TokenExpired : PollError.AuthRequired);
+        if (candidateCount == 0)
+        {
+            return ServicePollResult.Failure(PollError.NoCredentials);
+        }
+
+        return ServicePollResult.Failure(allExpired ? PollError.TokenExpired : PollError.AuthRequired);
     }
 
     private async Task<ServicePollResult> PollWithCredentialAsync(ClaudeCredential credential, CancellationToken cancellationToken)

@@ -24,27 +24,38 @@ internal sealed class CredentialStore(DiagnosticLog diagnosticLog)
 {
     private const string ClaudeRelativePath = ".claude/.credentials.json";
 
-    internal async Task<IReadOnlyList<ClaudeCredential>> FindClaudeCredentialsAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Yields the Windows credential first and enumerates WSL distros only when the caller asks for more,
+    /// so a working Windows login never starts wsl.exe (or boots a stopped distro) on a poll.
+    /// </summary>
+    internal async IAsyncEnumerable<ClaudeCredential> FindClaudeCredentialsAsync(
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var credentials = new List<ClaudeCredential>();
         var windowsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", ".credentials.json");
-        var fromWindows = TryParseClaudeCredential(ReadFileIfPresent(windowsPath), new CredentialSource.WindowsFile(windowsPath));
-        if (fromWindows is not null)
+        if (await ReadClaudeCredentialAsync(new CredentialSource.WindowsFile(windowsPath), cancellationToken) is { } fromWindows)
         {
-            credentials.Add(fromWindows);
+            yield return fromWindows;
         }
 
         foreach (var distro in await ListWslDistrosAsync(cancellationToken))
         {
-            var bytes = await RunAndCaptureAsync("wsl.exe", ["-d", distro, "--", "sh", "-lc", $"cat ~/{ClaudeRelativePath}"], TimeSpan.FromSeconds(5), cancellationToken);
-            var credential = TryParseClaudeCredential(bytes is null ? null : DecodeConsoleBytes(bytes), new CredentialSource.WslDistro(distro));
-            if (credential is not null)
+            if (await ReadClaudeCredentialAsync(new CredentialSource.WslDistro(distro), cancellationToken) is { } credential)
             {
-                credentials.Add(credential);
+                yield return credential;
             }
         }
+    }
 
-        return credentials;
+    internal async Task<ClaudeCredential?> ReadClaudeCredentialAsync(CredentialSource source, CancellationToken cancellationToken)
+    {
+        if (source is CredentialSource.WindowsFile file)
+        {
+            return TryParseClaudeCredential(ReadFileIfPresent(file.Path), source);
+        }
+
+        var distro = ((CredentialSource.WslDistro)source).Distro;
+        var bytes = await RunAndCaptureAsync("wsl.exe", ["-d", distro, "--", "sh", "-lc", $"cat ~/{ClaudeRelativePath}"], TimeSpan.FromSeconds(5), cancellationToken);
+        return TryParseClaudeCredential(bytes is null ? null : DecodeConsoleBytes(bytes), source);
     }
 
     internal CodexCredential? FindCodexCredential()
@@ -111,7 +122,10 @@ internal sealed class CredentialStore(DiagnosticLog diagnosticLog)
         var bytes = await RunAndCaptureAsync("wsl.exe", ["-l", "-q"], TimeSpan.FromSeconds(5), cancellationToken);
         return bytes is null
             ? []
-            : DecodeConsoleBytes(bytes).Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            : DecodeConsoleBytes(bytes).Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                // Docker Desktop's internal distros never hold a Claude login; probing them only wakes Docker's VM.
+                .Where(distro => !distro.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
     }
 
     private static ClaudeCredential? TryParseClaudeCredential(string? json, CredentialSource source)
