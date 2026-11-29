@@ -20,6 +20,7 @@ internal sealed record AppSettings
     public bool ShowClaudeCode { get; init; } = true;
     public bool ShowCodex { get; init; }
     public bool ShowZai { get; init; }
+    public bool? ShowAntigravity { get; init; }
     public bool AlwaysOnTop { get; init; }
     public string? Theme { get; init; }
     public string? NtfyTopic { get; init; }
@@ -28,18 +29,19 @@ internal sealed record AppSettings
     public string? VeniceApiKeyProtected { get; init; }
     public string? OrcaRouterApiKeyProtected { get; init; }
     public string? ZaiApiKeyProtected { get; init; }
-    public bool[] ArmedLimits { get; init; } = new bool[6];
+    public bool[] ArmedLimits { get; init; } = new bool[8];
 
     internal AppSettings Normalize()
     {
         // v2.0.0-alpha.4 had a now-obsolete Codex 5h slot at index 2.
         var armed = ArmedLimits.Length switch
         {
-            3 => [ArmedLimits[0], ArmedLimits[1], ArmedLimits[2], false, false, false],
-            4 => [ArmedLimits[0], ArmedLimits[1], ArmedLimits[3], false, false, false],
-            5 => [ArmedLimits[0], ArmedLimits[1], ArmedLimits[2], ArmedLimits[3], ArmedLimits[4], false],
-            6 => ArmedLimits,
-            _ => new bool[6]
+            3 => [.. ArmedLimits, false, false, false, false, false],
+            4 => [ArmedLimits[0], ArmedLimits[1], ArmedLimits[3], false, false, false, false, false],
+            5 => [.. ArmedLimits, false, false, false],
+            6 => [.. ArmedLimits, false, false],
+            8 => ArmedLimits,
+            _ => new bool[8]
         };
         return this with
         {

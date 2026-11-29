@@ -18,6 +18,8 @@ internal sealed class NtfyNotifier(HttpClient httpClient, DiagnosticLog diagnost
             UsageLimit.CodexWeekly => "ChatGPT 7d limit reset",
             UsageLimit.ZaiSession => "Z.ai GLM Coding 5h limit reset",
             UsageLimit.ZaiWeekly => "Z.ai GLM Coding 7d limit reset",
+            UsageLimit.AntigravitySession => "Google Antigravity 5h limit reset",
+            UsageLimit.AntigravityWeekly => "Google Antigravity 7d limit reset",
             _ => throw new ArgumentOutOfRangeException(nameof(limit))
         };
         return SendAsync(topic, message, cancellationToken);

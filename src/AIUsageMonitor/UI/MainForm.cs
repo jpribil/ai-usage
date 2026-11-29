@@ -21,6 +21,8 @@ internal sealed class MainForm : Form
     private readonly AutostartService _autostart;
     private readonly RouterBalanceProvider _routerBalances;
     private readonly ZaiUsageProvider _zaiUsageProvider;
+    private readonly AntigravityUsageProvider _antigravityUsageProvider;
+    private readonly bool _antigravityInstalledAtStartup;
     private readonly GitHubUpdateService _updates;
     private readonly NotifyIcon _trayIcon;
     private readonly ContextMenuStrip _menu = new();
@@ -37,13 +39,17 @@ internal sealed class MainForm : Form
     private UsageData? _claudeUsage;
     private UsageData? _codexUsage;
     private UsageData? _zaiUsage;
+    private UsageData? _antigravityUsage;
     private RouterBalances? _routerUsage;
     private PollError? _claudeError;
     private PollError? _codexError;
     private PollError? _zaiError;
+    private PollError? _antigravityError;
     private int _consecutiveTransientFailures;
 
-    internal MainForm(AppSettings settings, SettingsStore settingsStore, DiagnosticLog diagnosticLog, UsagePollingService polling, NtfyNotifier notifier, AutostartService autostart, RouterBalanceProvider routerBalances, ZaiUsageProvider zaiUsageProvider, GitHubUpdateService updates)
+    internal MainForm(AppSettings settings, SettingsStore settingsStore, DiagnosticLog diagnosticLog, UsagePollingService polling,
+        NtfyNotifier notifier, AutostartService autostart, RouterBalanceProvider routerBalances, ZaiUsageProvider zaiUsageProvider,
+        AntigravityUsageProvider antigravityUsageProvider, GitHubUpdateService updates)
     {
         _settings = settings;
         _settingsStore = settingsStore;
@@ -53,6 +59,8 @@ internal sealed class MainForm : Form
         _autostart = autostart;
         _routerBalances = routerBalances;
         _zaiUsageProvider = zaiUsageProvider;
+        _antigravityUsageProvider = antigravityUsageProvider;
+        _antigravityInstalledAtStartup = antigravityUsageProvider.IsInstalled;
         _updates = updates;
 
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -223,6 +231,7 @@ internal sealed class MainForm : Form
         _menu.Items.Add(CheckItem("Claude Code", _settings.ShowClaudeCode, ToggleClaude));
         _menu.Items.Add(CheckItem("ChatGPT", _settings.ShowCodex, ToggleCodex));
         _menu.Items.Add(CheckItem(T("zai"), _settings.ShowZai, ToggleZai));
+        _menu.Items.Add(CheckItem("Google Antigravity", ShowAntigravity, ToggleAntigravity));
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(Item(T("refresh"), () => _ = PollAsync(force: true)));
         _menu.Items.Add(CreateFrequencyMenu());
@@ -343,6 +352,22 @@ internal sealed class MainForm : Form
         }
     }
 
+    private bool ShowAntigravity => _settings.ShowAntigravity ?? _antigravityInstalledAtStartup;
+
+    private void ToggleAntigravity()
+    {
+        SaveSettings(_settings with { ShowAntigravity = !ShowAntigravity });
+        _antigravityUsage = null;
+        _antigravityError = null;
+        ResizeToContent();
+        ConfigureCountdownTimer();
+        _resetPollTimer.Enabled = AnyKnownResetIsDue();
+        if (ShowAntigravity)
+        {
+            _ = PollAsync(force: true);
+        }
+    }
+
     private void ToggleAutostart() => _autostart.SetEnabled(!_autostart.IsEnabled);
 
     private void ToggleWidgetVisibility() => SetWidgetVisible(!_settings.WidgetVisible);
@@ -456,7 +481,8 @@ internal sealed class MainForm : Form
             var zaiTask = settings.ShowZai
                 ? _zaiUsageProvider.GetAsync(settings.ZaiApiKey, _pollCancellation.Token)
                 : Task.FromResult(new ServicePollResult(null, null));
-            await Task.WhenAll(usageTask, routerTask, zaiTask);
+            var antigravityTask = ShowAntigravity ? _antigravityUsageProvider.PollAsync(_pollCancellation.Token) : null;
+            await Task.WhenAll(usageTask, routerTask, zaiTask, antigravityTask ?? Task.CompletedTask);
             var result = await usageTask;
             _routerUsage = await routerTask;
             var zaiResult = await zaiTask;
@@ -493,7 +519,28 @@ internal sealed class MainForm : Form
                 _zaiError = zaiResult.Error;
             }
 
-            var hasSuccess = result.HasSuccess || _routerUsage.HasSuccess || (useZaiResult && zaiResult.Data is not null);
+            var antigravitySucceeded = false;
+            if (antigravityTask is not null && ShowAntigravity)
+            {
+                var oldHeight = CardHeight(ServiceKind.Antigravity);
+                var antigravityResult = await antigravityTask;
+                if (antigravityResult.Data is { } antigravityUsage)
+                {
+                    await DetectResetsAsync(_antigravityUsage, antigravityUsage, UsageLimit.AntigravitySession, UsageLimit.AntigravityWeekly);
+                    _antigravityUsage = antigravityUsage;
+                    antigravitySucceeded = true;
+                }
+                else if (antigravityResult.Error is PollError.AuthRequired or PollError.ToolMissing)
+                {
+                    _antigravityUsage = null;
+                }
+
+                _antigravityError = antigravityResult.Error;
+                if (CardHeight(ServiceKind.Antigravity) != oldHeight) ResizeToContent();
+            }
+
+            var hasSuccess = result.HasSuccess || _routerUsage.HasSuccess || (useZaiResult && zaiResult.Data is not null)
+                || antigravitySucceeded;
             _consecutiveTransientFailures = hasSuccess ? 0 : _consecutiveTransientFailures + 1;
             ScheduleNextPoll(hasSuccess);
             ConfigureCountdownTimer();
@@ -556,7 +603,8 @@ internal sealed class MainForm : Form
         UsageData?[] usage = [
             _settings.ShowClaudeCode ? _claudeUsage : null,
             _settings.ShowCodex ? _codexUsage : null,
-            _settings.ShowZai ? _zaiUsage : null
+            _settings.ShowZai ? _zaiUsage : null,
+            ShowAntigravity && _antigravityError is null ? _antigravityUsage : null
         ];
         foreach (var data in usage)
         {
@@ -605,7 +653,7 @@ internal sealed class MainForm : Form
 
     private List<ServiceKind> ActiveServices()
     {
-        var services = new List<ServiceKind>(4);
+        var services = new List<ServiceKind>(5);
         if (_settings.ShowClaudeCode)
         {
             services.Add(ServiceKind.Claude);
@@ -617,6 +665,10 @@ internal sealed class MainForm : Form
         if (_settings.ShowZai)
         {
             services.Add(ServiceKind.Zai);
+        }
+        if (ShowAntigravity)
+        {
+            services.Add(ServiceKind.Antigravity);
         }
         services.Add(ServiceKind.Router);
         return services;
@@ -680,6 +732,8 @@ internal sealed class MainForm : Form
             ServiceKind.Claude => ("Claude Code", _claudeUsage, _claudeError, UsageLimit.ClaudeSession, UsageLimit.ClaudeWeekly),
             ServiceKind.Codex => ("ChatGPT", _codexUsage, _codexError, UsageLimit.CodexSession, UsageLimit.CodexWeekly),
             ServiceKind.Zai => (T("zai"), _zaiUsage, _zaiError, UsageLimit.ZaiSession, UsageLimit.ZaiWeekly),
+            ServiceKind.Antigravity => ("Google Antigravity", _antigravityUsage, _antigravityError,
+                UsageLimit.AntigravitySession, UsageLimit.AntigravityWeekly),
             _ => throw new ArgumentOutOfRangeException(nameof(service))
         };
         var credits = service == ServiceKind.Codex ? _codexUsage?.ResetCreditsAvailable : null;
@@ -697,8 +751,43 @@ internal sealed class MainForm : Form
             titleBounds.Width -= badgeWidth + Scale(6);
         }
         graphics.DrawString(serviceName, titleFont, titleBrush, titleBounds, EllipsisFormat);
+        if (service == ServiceKind.Antigravity)
+        {
+            DrawAntigravityRows(graphics, bounds, palette);
+            return;
+        }
+
         DrawUsageRow(graphics, bounds, Scale(43), "5h", sessionLimit, usage?.Session, error, palette);
         DrawUsageRow(graphics, bounds, Scale(82), "7d", weeklyLimit, usage?.Weekly, error, palette);
+    }
+
+    private void DrawAntigravityRows(Graphics graphics, Rectangle bounds, Palette palette)
+    {
+        if (_antigravityError is not null || _antigravityUsage is not { } usage)
+        {
+            var message = _antigravityError switch
+            {
+                PollError.ToolMissing => T("antigravityInstall"),
+                PollError.AuthRequired => T("antigravitySignIn"),
+                null => T("antigravityLoading"),
+                _ => T("antigravityFailed")
+            };
+            using var font = CreateFont(12, FontStyle.Regular);
+            using var brush = new SolidBrush(palette.MutedText);
+            graphics.DrawString(message, font, brush, new Rectangle(bounds.Left + Scale(12), bounds.Top + Scale(39),
+                bounds.Width - Scale(24), bounds.Height - Scale(47)));
+            return;
+        }
+
+        if (usage.Session.Available)
+        {
+            DrawUsageRow(graphics, bounds, Scale(43), "5h", UsageLimit.AntigravitySession, usage.Session, null, palette);
+        }
+        if (usage.Weekly.Available)
+        {
+            var offset = usage.Session.Available ? 82 : 43;
+            DrawUsageRow(graphics, bounds, Scale(offset), "7d", UsageLimit.AntigravityWeekly, usage.Weekly, null, palette);
+        }
     }
 
     private void DrawRouterCard(Graphics graphics, Rectangle bounds, Palette palette)
@@ -817,7 +906,13 @@ internal sealed class MainForm : Form
         (int)Math.Round(start.G + (end.G - start.G) * amount),
         (int)Math.Round(start.B + (end.B - start.B) * amount));
 
-    private int CardHeight(ServiceKind service) => Scale(service == ServiceKind.Router ? 126 + (RouterCount - 2) * RouterRowSpacing : 126);
+    private int CardHeight(ServiceKind service) => Scale(service switch
+    {
+        ServiceKind.Router => 126 + (RouterCount - 2) * RouterRowSpacing,
+        ServiceKind.Antigravity when _antigravityError is not null || _antigravityUsage is not
+            { Session.Available: true, Weekly.Available: true } => 86,
+        _ => 126
+    });
     private string T(string key) => Localizer.Text(_settings, key);
 
     private Rectangle CloseButtonBounds => new(ClientSize.Width - Scale(12) - Scale(22), Scale(6), Scale(22), Scale(22));
@@ -884,7 +979,7 @@ internal sealed class MainForm : Form
     private static readonly StringFormat RightFormat = new() { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisCharacter };
     private static readonly StringFormat EllipsisFormat = new() { LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
 
-    private enum ServiceKind { Claude, Codex, Zai, Router }
+    private enum ServiceKind { Claude, Codex, Zai, Antigravity, Router }
 
     internal sealed record Palette(Color WindowBackground, Color TitleBackground, Color Border, Color CardBackground,
         Color CardBorder, Color PrimaryText, Color MutedText, Color Track, Color CloseBackground, Color CloseGlyph);

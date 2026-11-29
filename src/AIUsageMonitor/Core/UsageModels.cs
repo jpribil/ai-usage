@@ -22,7 +22,9 @@ internal enum UsageLimit
     CodexWeekly = 2,
     ZaiSession = 3,
     ZaiWeekly = 4,
-    CodexSession = 5
+    CodexSession = 5,
+    AntigravitySession = 6,
+    AntigravityWeekly = 7
 }
 
 internal enum PollError
@@ -31,5 +33,6 @@ internal enum PollError
     NoCredentials,
     NotConfigured,
     TokenExpired,
-    RequestFailed
+    RequestFailed,
+    ToolMissing
 }
