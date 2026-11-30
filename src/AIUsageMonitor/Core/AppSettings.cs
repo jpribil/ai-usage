@@ -20,7 +20,6 @@ internal sealed record AppSettings
     public bool ShowClaudeCode { get; init; } = true;
     public bool ShowCodex { get; init; }
     public bool ShowZai { get; init; }
-    public bool? ShowAntigravity { get; init; }
     public bool AlwaysOnTop { get; init; }
     public string? Theme { get; init; }
     public string? NtfyTopic { get; init; }
@@ -29,6 +28,7 @@ internal sealed record AppSettings
     public string? VeniceApiKeyProtected { get; init; }
     public string? OrcaRouterApiKeyProtected { get; init; }
     public string? ZaiApiKeyProtected { get; init; }
+    // Eight slots are kept for settings compatibility; 6 and 7 belonged to the removed Google Antigravity card.
     public bool[] ArmedLimits { get; init; } = new bool[8];
 
     internal AppSettings Normalize()

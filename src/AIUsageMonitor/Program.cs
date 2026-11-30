@@ -48,7 +48,7 @@ internal static class Program
             Application.Run(new MainForm(
                 settings, settingsStore, diagnosticLog, polling, new NtfyNotifier(httpClient, diagnosticLog), autostart,
                 new RouterBalanceProvider(httpClient, diagnosticLog), new ZaiUsageProvider(httpClient, diagnosticLog),
-                new AntigravityUsageProvider(diagnosticLog), new GitHubUpdateService(httpClient)));
+                new GitHubUpdateService(httpClient)));
         }
         catch (Exception exception)
         {
