@@ -20,6 +20,7 @@ internal sealed record AppSettings
     public bool ShowClaudeCode { get; init; } = true;
     public bool ShowCodex { get; init; }
     public bool ShowZai { get; init; }
+    public bool ShowAlibaba { get; init; }
     public bool AlwaysOnTop { get; init; }
     public string? Theme { get; init; }
     public string? NtfyTopic { get; init; }
@@ -28,8 +29,8 @@ internal sealed record AppSettings
     public string? VeniceApiKeyProtected { get; init; }
     public string? OrcaRouterApiKeyProtected { get; init; }
     public string? ZaiApiKeyProtected { get; init; }
-    // Eight slots are kept for settings compatibility; 6 and 7 belonged to the removed Google Antigravity card.
-    public bool[] ArmedLimits { get; init; } = new bool[8];
+    // Indexed by UsageLimit; slots 6 and 7 belonged to the removed Google Antigravity card and stay unused.
+    public bool[] ArmedLimits { get; init; } = new bool[9];
 
     internal AppSettings Normalize()
     {
@@ -40,9 +41,12 @@ internal sealed record AppSettings
             4 => [ArmedLimits[0], ArmedLimits[1], ArmedLimits[3], false, false, false, false, false],
             5 => [.. ArmedLimits, false, false, false],
             6 => [.. ArmedLimits, false, false],
-            8 => ArmedLimits,
-            _ => new bool[8]
+            8 => [.. ArmedLimits, false],
+            9 => ArmedLimits,
+            _ => new bool[9]
         };
+        if (armed.Length == 8) armed = [.. armed, false];
+        armed[6] = armed[7] = false;
         return this with
         {
             PollIntervalMilliseconds = AllowedPollIntervals.Contains(PollIntervalMilliseconds)

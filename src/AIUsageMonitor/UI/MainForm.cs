@@ -21,6 +21,7 @@ internal sealed class MainForm : Form
     private readonly AutostartService _autostart;
     private readonly RouterBalanceProvider _routerBalances;
     private readonly ZaiUsageProvider _zaiUsageProvider;
+    private readonly AlibabaTokenPlanProvider _alibabaProvider;
     private readonly GitHubUpdateService _updates;
     private readonly NotifyIcon _trayIcon;
     private readonly ContextMenuStrip _menu = new();
@@ -37,15 +38,17 @@ internal sealed class MainForm : Form
     private UsageData? _claudeUsage;
     private UsageData? _codexUsage;
     private UsageData? _zaiUsage;
+    private UsageData? _alibabaUsage;
     private RouterBalances? _routerUsage;
     private PollError? _claudeError;
     private PollError? _codexError;
     private PollError? _zaiError;
+    private PollError? _alibabaError;
     private int _consecutiveTransientFailures;
 
     internal MainForm(AppSettings settings, SettingsStore settingsStore, DiagnosticLog diagnosticLog, UsagePollingService polling,
         NtfyNotifier notifier, AutostartService autostart, RouterBalanceProvider routerBalances, ZaiUsageProvider zaiUsageProvider,
-        GitHubUpdateService updates)
+        AlibabaTokenPlanProvider alibabaProvider, GitHubUpdateService updates)
     {
         _settings = settings;
         _settingsStore = settingsStore;
@@ -55,6 +58,7 @@ internal sealed class MainForm : Form
         _autostart = autostart;
         _routerBalances = routerBalances;
         _zaiUsageProvider = zaiUsageProvider;
+        _alibabaProvider = alibabaProvider;
         _updates = updates;
 
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -225,6 +229,7 @@ internal sealed class MainForm : Form
         _menu.Items.Add(CheckItem("Claude Code", _settings.ShowClaudeCode, ToggleClaude));
         _menu.Items.Add(CheckItem("ChatGPT", _settings.ShowCodex, ToggleCodex));
         _menu.Items.Add(CheckItem(T("zai"), _settings.ShowZai, ToggleZai));
+        _menu.Items.Add(CheckItem(AlibabaTitle, _settings.ShowAlibaba, ToggleAlibaba));
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(Item(T("refresh"), () => _ = PollAsync(force: true)));
         _menu.Items.Add(CreateFrequencyMenu());
@@ -329,6 +334,22 @@ internal sealed class MainForm : Form
     {
         TopMost = !_settings.AlwaysOnTop;
         SaveSettings(_settings with { AlwaysOnTop = TopMost });
+    }
+
+    private const string AlibabaTitle = "Alibaba Token Plan";
+
+    private void ToggleAlibaba()
+    {
+        SaveSettings(_settings with { ShowAlibaba = !_settings.ShowAlibaba });
+        _alibabaUsage = null;
+        _alibabaError = null;
+        ResizeToContent();
+        ConfigureCountdownTimer();
+        _resetPollTimer.Enabled = AnyKnownResetIsDue();
+        if (_settings.ShowAlibaba)
+        {
+            _ = PollAsync(force: true);
+        }
     }
 
     private void ToggleZai()
@@ -458,7 +479,10 @@ internal sealed class MainForm : Form
             var zaiTask = settings.ShowZai
                 ? _zaiUsageProvider.GetAsync(settings.ZaiApiKey, _pollCancellation.Token)
                 : Task.FromResult(new ServicePollResult(null, null));
-            await Task.WhenAll(usageTask, routerTask, zaiTask);
+            var alibabaTask = settings.ShowAlibaba
+                ? _alibabaProvider.PollAsync(_pollCancellation.Token)
+                : Task.FromResult(new ServicePollResult(null, null));
+            await Task.WhenAll(usageTask, routerTask, zaiTask, alibabaTask);
             var result = await usageTask;
             _routerUsage = await routerTask;
             var zaiResult = await zaiTask;
@@ -495,7 +519,25 @@ internal sealed class MainForm : Form
                 _zaiError = zaiResult.Error;
             }
 
-            var hasSuccess = result.HasSuccess || _routerUsage.HasSuccess || (useZaiResult && zaiResult.Data is not null);
+            var alibabaResult = await alibabaTask;
+            var useAlibabaResult = settings.ShowAlibaba && _settings.ShowAlibaba;
+            if (useAlibabaResult && alibabaResult.Data is { } alibabaUsage)
+            {
+                if (_alibabaUsage is not null && !string.IsNullOrWhiteSpace(_settings.NtfyTopic))
+                {
+                    await DetectResetAsync(_alibabaUsage.Weekly, alibabaUsage.Weekly, UsageLimit.AlibabaMonthly);
+                }
+                _alibabaUsage = alibabaUsage;
+                _alibabaError = null;
+            }
+            else if (useAlibabaResult)
+            {
+                if (alibabaResult.Error is PollError.AuthRequired or PollError.NotConfigured) _alibabaUsage = null;
+                _alibabaError = alibabaResult.Error;
+            }
+
+            var hasSuccess = result.HasSuccess || _routerUsage.HasSuccess || (useZaiResult && zaiResult.Data is not null)
+                || (useAlibabaResult && alibabaResult.Data is not null);
             _consecutiveTransientFailures = hasSuccess ? 0 : _consecutiveTransientFailures + 1;
             ScheduleNextPoll(hasSuccess);
             ConfigureCountdownTimer();
@@ -558,7 +600,8 @@ internal sealed class MainForm : Form
         UsageData?[] usage = [
             _settings.ShowClaudeCode ? _claudeUsage : null,
             _settings.ShowCodex ? _codexUsage : null,
-            _settings.ShowZai ? _zaiUsage : null
+            _settings.ShowZai ? _zaiUsage : null,
+            _settings.ShowAlibaba ? _alibabaUsage : null
         ];
         foreach (var data in usage)
         {
@@ -620,6 +663,10 @@ internal sealed class MainForm : Form
         {
             services.Add(ServiceKind.Zai);
         }
+        if (_settings.ShowAlibaba)
+        {
+            services.Add(ServiceKind.Alibaba);
+        }
         services.Add(ServiceKind.Router);
         return services;
     }
@@ -675,6 +722,11 @@ internal sealed class MainForm : Form
             DrawRouterCard(graphics, bounds, palette);
             return;
         }
+        if (service == ServiceKind.Alibaba)
+        {
+            DrawAlibabaCard(graphics, bounds, palette);
+            return;
+        }
         using var titleFont = CreateFont(15, FontStyle.Bold);
         using var titleBrush = new SolidBrush(palette.PrimaryText);
         var (serviceName, usage, error, sessionLimit, weeklyLimit) = service switch
@@ -688,20 +740,72 @@ internal sealed class MainForm : Form
         var titleBounds = new Rectangle(bounds.Left + Scale(12), bounds.Top + Scale(8), bounds.Width - Scale(24), Scale(22));
         if (credits is > 0)
         {
-            using var badgeFont = CreateFont(10, FontStyle.Regular);
-            var badgeText = $"{T("resets")}: {credits}";
-            var badgeWidth = (int)Math.Ceiling(graphics.MeasureString(badgeText, badgeFont).Width) + Scale(12);
-            var badge = new Rectangle(bounds.Right - Scale(12) - badgeWidth, bounds.Top + Scale(9), badgeWidth, Scale(16));
-            using var badgeBrush = new SolidBrush(palette.Track);
-            graphics.FillPath(badgeBrush, RoundedRectangle(badge, Scale(8)));
-            using var muted = new SolidBrush(palette.MutedText);
-            graphics.DrawString(badgeText, badgeFont, muted, badge, CenteredFormat);
+            var badgeWidth = DrawTitleBadge(graphics, bounds, titleFont, $"{T("resets")}: {credits}", palette.Track, palette.MutedText);
             titleBounds.Width -= badgeWidth + Scale(6);
         }
         graphics.DrawString(serviceName, titleFont, titleBrush, titleBounds, EllipsisFormat);
         DrawUsageRow(graphics, bounds, Scale(43), "5h", sessionLimit, usage?.Session, error, palette);
         DrawUsageRow(graphics, bounds, Scale(82), "7d", weeklyLimit, usage?.Weekly, error, palette);
     }
+
+    private void DrawAlibabaCard(Graphics graphics, Rectangle bounds, Palette palette)
+    {
+        var (active, boundary) = AlibabaNightDiscount.Status(DateTimeOffset.UtcNow);
+        using var titleFont = CreateFont(15, FontStyle.Bold);
+        using var titleBrush = new SolidBrush(palette.PrimaryText);
+        var badgeText = string.Format(T(active ? "nightUntil" : "nightFrom"), boundary.ToLocalTime().ToString("HH:mm"));
+        var badgeWidth = DrawTitleBadge(graphics, bounds, titleFont, badgeText,
+            active ? Color.FromArgb(0x22, 0xC5, 0x5E) : palette.Track, active ? Color.White : palette.MutedText);
+        var titleBounds = new Rectangle(bounds.Left + Scale(12), bounds.Top + Scale(8), bounds.Width - Scale(30) - badgeWidth, Scale(22));
+        graphics.DrawString(AlibabaTitle, titleFont, titleBrush, titleBounds, EllipsisFormat);
+
+        if (_alibabaUsage is null && _alibabaError is PollError.NotConfigured or PollError.AuthRequired)
+        {
+            using var font = CreateFont(11, FontStyle.Regular);
+            using var brush = new SolidBrush(palette.MutedText);
+            graphics.DrawString(T(_alibabaError is PollError.NotConfigured ? "alibabaInstall" : "alibabaSignIn"), font, brush,
+                new Rectangle(bounds.Left + Scale(12), bounds.Top + Scale(37), bounds.Width - Scale(24), bounds.Height - Scale(43)));
+            return;
+        }
+
+        DrawUsageRow(graphics, bounds, Scale(43), T("month"), UsageLimit.AlibabaMonthly, _alibabaUsage?.Weekly, _alibabaError, palette);
+    }
+
+    /// <summary>
+    /// Draws a pill badge at the card's top-right corner, vertically centred on the card title's capital
+    /// letters (not on the font's line box, whose descender space makes text look too high), and returns its width.
+    /// </summary>
+    private int DrawTitleBadge(Graphics graphics, Rectangle card, Font titleFont, string text, Color fill, Color textColor)
+    {
+        using var font = CreateFont(10, FontStyle.Regular);
+        var textWidth = (int)Math.Ceiling(graphics.MeasureString(text, font).Width);
+        var height = Scale(18);
+        var width = textWidth + Scale(10);
+        var center = card.Top + Scale(8) + CapCenter(titleFont);
+        var badge = new Rectangle(card.Right - Scale(12) - width, (int)Math.Round(center - height / 2f), width, height);
+        using (var brush = new SolidBrush(fill))
+        {
+            graphics.FillPath(brush, RoundedRectangle(badge, height / 2));
+        }
+        using var textBrush = new SolidBrush(textColor);
+        var textTop = badge.Top + height / 2f - CapCenter(font);
+        graphics.DrawString(text, font, textBrush, new RectangleF(badge.Left, textTop, badge.Width, font.GetHeight(graphics)), BadgeFormat);
+        return width;
+    }
+
+    /// <summary>Distance from the top of a GDI+ text line to the middle of its capital letters (cap height ≈ 0.7 em).</summary>
+    private static float CapCenter(Font font)
+    {
+        var family = font.FontFamily;
+        var ascent = font.Size * family.GetCellAscent(font.Style) / family.GetEmHeight(font.Style);
+        return ascent - font.Size * .35f;
+    }
+
+    private static readonly StringFormat BadgeFormat = new(StringFormat.GenericDefault)
+    {
+        Alignment = StringAlignment.Center,
+        FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip
+    };
 
     private void DrawRouterCard(Graphics graphics, Rectangle bounds, Palette palette)
     {
@@ -822,6 +926,7 @@ internal sealed class MainForm : Form
     private int CardHeight(ServiceKind service) => Scale(service switch
     {
         ServiceKind.Router => 126 + (RouterCount - 2) * RouterRowSpacing,
+        ServiceKind.Alibaba => 86,
         _ => 126
     });
     private string T(string key) => Localizer.Text(_settings, key);
@@ -890,7 +995,7 @@ internal sealed class MainForm : Form
     private static readonly StringFormat RightFormat = new() { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisCharacter };
     private static readonly StringFormat EllipsisFormat = new() { LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
 
-    private enum ServiceKind { Claude, Codex, Zai, Router }
+    private enum ServiceKind { Claude, Codex, Zai, Alibaba, Router }
 
     internal sealed record Palette(Color WindowBackground, Color TitleBackground, Color Border, Color CardBackground,
         Color CardBorder, Color PrimaryText, Color MutedText, Color Track, Color CloseBackground, Color CloseGlyph);

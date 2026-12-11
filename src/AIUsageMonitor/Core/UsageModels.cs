@@ -22,7 +22,9 @@ internal enum UsageLimit
     CodexWeekly = 2,
     ZaiSession = 3,
     ZaiWeekly = 4,
-    CodexSession = 5
+    CodexSession = 5,
+    // 6 and 7 belonged to the removed Google Antigravity card.
+    AlibabaMonthly = 8
 }
 
 internal enum PollError
